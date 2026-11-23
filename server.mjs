@@ -1,0 +1,562 @@
+import { createServer } from 'http';
+import next from 'next';
+import { WebSocketServer, WebSocket } from 'ws';
+import os from 'os';
+import { Bonjour } from 'bonjour-service';
+
+const dev = process.env.NODE_ENV !== 'production';
+const app = next({ dev });
+const handle = app.getRequestHandler();
+
+const MAIN_PORT = parseInt(process.env.PORT || '3000', 10);
+const AUX_PORT = parseInt(process.env.AUX_PORT || '8080', 10);
+const MAX_CAMERAS = 8;
+
+// Helper: Get local IPv4 addresses
+function getLocalIps() {
+  const interfaces = os.networkInterfaces();
+  const addresses = [];
+  for (const name of Object.keys(interfaces)) {
+    for (const net of interfaces[name] || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        addresses.push(net.address);
+      }
+    }
+  }
+  return addresses.length > 0 ? addresses : ['127.0.0.1'];
+}
+
+// Studio Room State Manager
+class StudioRoom {
+  constructor() {
+    this.otp = this.generateOtp();
+    this.liveCameraId = null;
+    this.cameras = new Map(); // cameraId -> { id, slot, name, socket, isLive, isAudioMuted, profile }
+    this.directors = new Set(); // WebSocket connections for director web UI
+  }
+
+  generateOtp() {
+    return Math.floor(100000 + Math.random() * 900000).toString();
+  }
+
+  regenerateOtp() {
+    this.otp = this.generateOtp();
+    this.broadcastToDirectors({
+      type: 'DIRECTOR_SYNC',
+      payload: this.getSyncPayload(),
+    });
+    return this.otp;
+  }
+
+  getAvailableSlot(preferredDeviceId) {
+    if (this.cameras.has(preferredDeviceId)) {
+      return this.cameras.get(preferredDeviceId).slot;
+    }
+    const takenSlots = new Set(Array.from(this.cameras.values()).map(c => c.slot));
+    for (let i = 1; i <= MAX_CAMERAS; i++) {
+      if (!takenSlots.has(i)) return i;
+    }
+    return null;
+  }
+
+  getCamerasSummary() {
+    return Array.from(this.cameras.values())
+      .map(c => ({
+        id: c.id,
+        slot: c.slot,
+        name: c.name,
+        isLive: c.isLive,
+        isAudioMuted: c.isAudioMuted,
+        profile: c.profile,
+      }))
+      .sort((a, b) => a.slot - b.slot);
+  }
+
+  getSyncPayload() {
+    return {
+      otp: this.otp,
+      liveCameraId: this.liveCameraId,
+      cameras: this.getCamerasSummary(),
+      hostIps: getLocalIps(),
+      mainPort: MAIN_PORT,
+      auxPort: this.auxPort || null,
+      maxSlots: MAX_CAMERAS,
+    };
+  }
+
+  broadcastToDirectors(message) {
+    const raw = JSON.stringify(message);
+    for (const client of this.directors) {
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.send(raw);
+        } catch (_) {}
+      }
+    }
+  }
+
+  broadcastToCameras(message) {
+    const raw = JSON.stringify(message);
+    for (const cam of this.cameras.values()) {
+      if (cam.socket && cam.socket.readyState === WebSocket.OPEN) {
+        try {
+          cam.socket.send(raw);
+        } catch (_) {}
+      }
+    }
+  }
+
+  broadcastCameraList() {
+    const list = this.getCamerasSummary();
+    const message = {
+      type: 'CAMERA_LIST_UPDATE',
+      payload: { cameras: list },
+    };
+    this.broadcastToCameras(message);
+    this.broadcastToDirectors(message);
+  }
+
+  setLiveCamera(cameraId) {
+    const prevLiveId = this.liveCameraId;
+    this.liveCameraId = cameraId;
+
+    // Update camera models
+    for (const cam of this.cameras.values()) {
+      const isNowLive = cam.id === cameraId;
+      cam.isLive = isNowLive;
+      cam.isAudioMuted = !isNowLive;
+      cam.profile = isNowLive ? 'PROGRAM' : 'PREVIEW';
+    }
+
+    // Tell previous live camera to step down to PREVIEW
+    if (prevLiveId && this.cameras.has(prevLiveId)) {
+      this.sendToCamera(prevLiveId, {
+        type: 'SET_STREAM_PROFILE',
+        payload: { profile: 'PREVIEW' },
+      });
+    }
+
+    // Tell new live camera to elevate to PROGRAM
+    if (cameraId && this.cameras.has(cameraId)) {
+      this.sendToCamera(cameraId, {
+        type: 'SET_STREAM_PROFILE',
+        payload: { profile: 'PROGRAM' },
+      });
+    }
+
+    // Broadcast tally state
+    const tallyMessage = {
+      type: 'TALLY_STATE',
+      payload: { liveCameraId: cameraId },
+    };
+    this.broadcastToCameras(tallyMessage);
+    this.broadcastToDirectors(tallyMessage);
+    this.broadcastCameraList();
+  }
+
+  renameCamera(cameraId, newName) {
+    const cam = this.cameras.get(cameraId);
+    if (!cam) return;
+    cam.name = newName.trim();
+
+    const renameMessage = {
+      type: 'RENAME_DEVICE',
+      payload: { cameraId, newName: cam.name },
+    };
+    this.broadcastToCameras(renameMessage);
+    this.broadcastToDirectors(renameMessage);
+    this.broadcastCameraList();
+  }
+
+  sendToCamera(cameraId, message) {
+    const cam = this.cameras.get(cameraId);
+    if (cam && cam.socket && cam.socket.readyState === WebSocket.OPEN) {
+      try {
+        cam.socket.send(JSON.stringify(message));
+      } catch (e) {
+        console.error(`Failed to send message to camera ${cameraId}:`, e);
+      }
+    }
+  }
+
+  removeCamera(cameraId) {
+    const cam = this.cameras.get(cameraId);
+    if (!cam) return;
+
+    this.cameras.delete(cameraId);
+    if (this.liveCameraId === cameraId) {
+      this.liveCameraId = null;
+      const tallyMessage = {
+        type: 'TALLY_STATE',
+        payload: { liveCameraId: null },
+      };
+      this.broadcastToCameras(tallyMessage);
+      this.broadcastToDirectors(tallyMessage);
+    }
+
+    this.broadcastToDirectors({
+      type: 'CAMERA_DISCONNECTED',
+      payload: { cameraId },
+    });
+    this.broadcastCameraList();
+  }
+}
+
+const studioRoom = new StudioRoom();
+
+// Attach WebSocket Handlers
+function setupWebSocketServer(wss) {
+  wss.on('connection', (socket, req) => {
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const isDirector = url.searchParams.get('role') === 'director';
+
+    if (isDirector) {
+      handleDirectorConnection(socket);
+    } else {
+      handleCameraConnection(socket);
+    }
+  });
+}
+
+function handleDirectorConnection(socket) {
+  studioRoom.directors.add(socket);
+
+  // Send full initial state sync to director
+  socket.send(
+    JSON.stringify({
+      type: 'DIRECTOR_SYNC',
+      payload: studioRoom.getSyncPayload(),
+    })
+  );
+
+  socket.on('message', raw => {
+    try {
+      const msg = JSON.parse(raw.toString());
+      switch (msg.type) {
+        case 'WEBRTC_ANSWER': {
+          const { targetCameraId, sdp, sdpType } = msg.payload;
+          studioRoom.sendToCamera(targetCameraId, {
+            type: 'WEBRTC_ANSWER',
+            payload: { fromId: 'host', sdp, sdpType },
+          });
+          break;
+        }
+
+        case 'ICE_CANDIDATE': {
+          const { targetCameraId, candidate, sdpMid, sdpMLineIndex } = msg.payload;
+          studioRoom.sendToCamera(targetCameraId, {
+            type: 'ICE_CANDIDATE',
+            payload: { fromId: 'host', candidate, sdpMid, sdpMLineIndex },
+          });
+          break;
+        }
+
+        case 'DIRECTOR_SWITCH_LIVE': {
+          const { cameraId } = msg.payload;
+          studioRoom.setLiveCamera(cameraId || null);
+          break;
+        }
+
+        case 'DIRECTOR_RENAME': {
+          const { cameraId, newName } = msg.payload;
+          studioRoom.renameCamera(cameraId, newName);
+          break;
+        }
+
+        case 'DIRECTOR_KICK': {
+          const { cameraId } = msg.payload;
+          const cam = studioRoom.cameras.get(cameraId);
+          if (cam && cam.socket) {
+            try {
+              cam.socket.send(
+                JSON.stringify({
+                  type: 'DISCONNECT',
+                  payload: { reason: 'Kicked by director' },
+                })
+              );
+              cam.socket.close();
+            } catch (_) {}
+          }
+          studioRoom.removeCamera(cameraId);
+          break;
+        }
+
+        case 'DIRECTOR_NEW_OTP': {
+          studioRoom.regenerateOtp();
+          break;
+        }
+
+        default:
+          break;
+      }
+    } catch (err) {
+      console.error('Error handling director message:', err);
+    }
+  });
+
+  socket.on('close', () => {
+    studioRoom.directors.delete(socket);
+  });
+
+  socket.on('error', () => {
+    studioRoom.directors.delete(socket);
+  });
+}
+
+function handleCameraConnection(socket) {
+  let registeredCameraId = null;
+
+  socket.on('message', raw => {
+    try {
+      const msg = JSON.parse(raw.toString());
+      switch (msg.type) {
+        case 'JOIN_REQUEST': {
+          const { otp = '', deviceId = '', deviceName = 'Camera' } = msg.payload || {};
+
+          // 1. Validate OTP
+          if (otp.toString().trim() !== studioRoom.otp.trim()) {
+            socket.send(
+              JSON.stringify({
+                type: 'JOIN_RESPONSE',
+                payload: {
+                  success: false,
+                  slot: null,
+                  cameraId: null,
+                  error: 'INVALID_OTP',
+                },
+              })
+            );
+            socket.close();
+            return;
+          }
+
+          // 2. Validate Capacity (Max 8 cameras)
+          const isExisting = studioRoom.cameras.has(deviceId);
+          if (studioRoom.cameras.size >= MAX_CAMERAS && !isExisting) {
+            socket.send(
+              JSON.stringify({
+                type: 'JOIN_RESPONSE',
+                payload: {
+                  success: false,
+                  slot: null,
+                  cameraId: null,
+                  error: 'ROOM_FULL',
+                },
+              })
+            );
+            socket.close();
+            return;
+          }
+
+          // 3. Assign Available Slot (1-8)
+          const assignedSlot = studioRoom.getAvailableSlot(deviceId);
+          if (!assignedSlot) {
+            socket.send(
+              JSON.stringify({
+                type: 'JOIN_RESPONSE',
+                payload: {
+                  success: false,
+                  slot: null,
+                  cameraId: null,
+                  error: 'ROOM_FULL',
+                },
+              })
+            );
+            socket.close();
+            return;
+          }
+
+          // 4. Register Camera
+          registeredCameraId = deviceId;
+          const camName = deviceName.trim() ? deviceName.trim() : `CAM ${assignedSlot}`;
+
+          studioRoom.cameras.set(deviceId, {
+            id: deviceId,
+            slot: assignedSlot,
+            name: camName,
+            socket,
+            isLive: false,
+            isAudioMuted: true,
+            profile: 'PREVIEW',
+          });
+
+          // 5. Send Success Response to Camera
+          socket.send(
+            JSON.stringify({
+              type: 'JOIN_RESPONSE',
+              payload: {
+                success: true,
+                slot: assignedSlot,
+                cameraId: deviceId,
+              },
+            })
+          );
+
+          // Send current Tally state to newcomer
+          socket.send(
+            JSON.stringify({
+              type: 'TALLY_STATE',
+              payload: { liveCameraId: studioRoom.liveCameraId },
+            })
+          );
+
+          // Broadcast camera updates
+          studioRoom.broadcastCameraList();
+
+          // Notify directors that camera joined
+          studioRoom.broadcastToDirectors({
+            type: 'CAMERA_JOINED',
+            payload: {
+              id: deviceId,
+              slot: assignedSlot,
+              name: camName,
+            },
+          });
+          break;
+        }
+
+        case 'RENAME_DEVICE': {
+          const { cameraId, newName } = msg.payload || {};
+          if (cameraId && newName) {
+            studioRoom.renameCamera(cameraId, newName);
+          }
+          break;
+        }
+
+        case 'WEBRTC_OFFER': {
+          const { fromId, sdp, sdpType } = msg.payload || {};
+          // Relay offer to director(s) so director web browser can establish WebRTC peer connection
+          studioRoom.broadcastToDirectors({
+            type: 'WEBRTC_OFFER',
+            payload: { fromId, sdp, sdpType },
+          });
+          break;
+        }
+
+        case 'ICE_CANDIDATE': {
+          const { fromId, candidate, sdpMid, sdpMLineIndex } = msg.payload || {};
+          studioRoom.broadcastToDirectors({
+            type: 'ICE_CANDIDATE',
+            payload: { fromId, candidate, sdpMid, sdpMLineIndex },
+          });
+          break;
+        }
+
+        case 'DISCONNECT': {
+          if (registeredCameraId) {
+            studioRoom.removeCamera(registeredCameraId);
+          }
+          break;
+        }
+
+        default:
+          break;
+      }
+    } catch (err) {
+      console.error('Error handling camera message:', err);
+    }
+  });
+
+  const cleanup = () => {
+    if (registeredCameraId) {
+      studioRoom.removeCamera(registeredCameraId);
+      registeredCameraId = null;
+    }
+  };
+
+  socket.on('close', cleanup);
+  socket.on('error', cleanup);
+}
+
+// Start Server
+app.prepare().then(() => {
+  // Main Next.js + WebSocket Server
+  const mainServer = createServer(async (req, res) => {
+    try {
+      const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const { pathname } = parsedUrl;
+
+      // Custom REST endpoints
+      if (pathname === '/api/studio-info') {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.end(
+          JSON.stringify({
+            otp: studioRoom.otp,
+            hostIps: getLocalIps(),
+            mainPort: MAIN_PORT,
+            auxPort: studioRoom.auxPort || null,
+            maxSlots: MAX_CAMERAS,
+            connectedCount: studioRoom.cameras.size,
+            liveCameraId: studioRoom.liveCameraId,
+            cameras: studioRoom.getCamerasSummary(),
+          })
+        );
+        return;
+      }
+
+      await handle(req, res);
+    } catch (err) {
+      console.error('Error handling request:', err);
+      res.statusCode = 500;
+      res.end('Internal Server Error');
+    }
+  });
+
+  // Attach WebSocket to main server
+  const mainWss = new WebSocketServer({ server: mainServer });
+  setupWebSocketServer(mainWss);
+
+  mainServer.listen(MAIN_PORT, () => {
+    const ips = getLocalIps();
+    console.log(`\n======================================================`);
+    console.log(`🎥 Cam Studio Web Host running!`);
+    console.log(`📡 Local Web Switcher:  http://localhost:${MAIN_PORT}`);
+    ips.forEach(ip => {
+      console.log(`📶 Network Studio URL:  http://${ip}:${MAIN_PORT}`);
+      console.log(`📲 Flutter Connect IP:  ${ip}:${MAIN_PORT}`);
+    });
+    console.log(`🔑 6-Digit Pairing OTP: [ ${studioRoom.otp} ]`);
+    console.log(`======================================================\n`);
+  });
+
+  // Optional: Start Auxiliary listener on port 8080 (Flutter default port)
+  if (AUX_PORT !== MAIN_PORT) {
+    const auxServer = createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('Cam Studio Auxiliary WebSocket Port active.');
+    });
+
+    const auxWss = new WebSocketServer({ server: auxServer });
+    setupWebSocketServer(auxWss);
+
+    auxServer.on('error', err => {
+      console.log(`ℹ️ Note: Auxiliary port ${AUX_PORT} was unavailable (${err.code}). Using port ${MAIN_PORT} for both Web and Mobile.`);
+      studioRoom.auxPort = null;
+    });
+
+    auxServer.listen(AUX_PORT, () => {
+      studioRoom.auxPort = AUX_PORT;
+      console.log(`🔌 Auxiliary Flutter WebSocket listener active on port ${AUX_PORT}`);
+    });
+  }
+
+  // Publish mDNS Bonjour service for CamStudio-Host (_camstudio._tcp)
+  try {
+    const bonjour = new Bonjour();
+    bonjour.publish({
+      name: 'CamStudio-Host',
+      type: 'camstudio',
+      protocol: 'tcp',
+      port: MAIN_PORT,
+      txt: {
+        version: '1.0.0',
+        app: 'camstudio-web',
+        maxCameras: '8',
+      },
+    });
+    console.log(`📡 mDNS service advertised as "_camstudio._tcp" on port ${MAIN_PORT}`);
+  } catch (e) {
+    console.log(`ℹ️ Note: Local mDNS advertising skipped: ${e.message}`);
+  }
+});
