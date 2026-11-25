@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node server.mjs",
+    "dev": "node --env-file-if-exists=.env server.mjs",
     "build": "next build",
-    "start": "NODE_ENV=production node server.mjs",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env server.mjs",
     "lint": "eslint",
     "docker:build": "docker compose build",
     "docker:up": "docker compose up -d",

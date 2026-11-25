@@ -1,3 +1,4 @@
+# Values come from .env (auto-loaded by docker compose); defaults apply if unset.
 services:
   camstudio:
     build:
@@ -7,11 +8,11 @@ services:
     image: cam-studio-web:latest
     restart: unless-stopped
     ports:
-      - "3000:3000"   # Web Director Interface & Main WebSocket Signaling
-      - "8080:8080"   # Dedicated Auxiliary Flutter Companion App WebSocket Signaling
+      - "${PORT:-3000}:${PORT:-3000}"         # Web Director Interface & Main WebSocket Signaling
+      - "${AUX_PORT:-8080}:${AUX_PORT:-8080}" # Dedicated Auxiliary Flutter Companion App WebSocket Signaling
     environment:
       - NODE_ENV=production
-      - PORT=3000
-      - AUX_PORT=8080
-      # Optional: specify your machine's LAN IP if running behind Docker bridge
-      # - PUBLIC_IP=192.168.29.8
+      - PORT=${PORT:-3000}
+      - AUX_PORT=${AUX_PORT:-8080}
+      # Your machine's LAN IP when running behind the Docker bridge (empty = auto-detect)
+      - PUBLIC_IP=${PUBLIC_IP:-}
