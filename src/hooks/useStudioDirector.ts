@@ -14,6 +14,7 @@ import {
 } from '@/types/cam-studio';
 import { AudioMeter } from '@/lib/audio-meter';
 import { createVirtualCameraStream } from '@/lib/virtual-camera';
+import { openWebcam, WebcamDevice } from '@/lib/webcam';
 import { VisionAnalyzer } from '@/lib/vision-analyzer';
 
 const TOTAL_SLOTS = 8;
@@ -46,6 +47,7 @@ export function useStudioDirector() {
   const [hostIps, setHostIps] = useState<string[]>([]);
   const [mainPort, setMainPort] = useState<number>(3000);
   const [auxPort, setAuxPort] = useState<number | null>(null);
+  const [httpsPort, setHttpsPort] = useState<number | null>(null);
   const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
   const [masterVolume, setMasterVolume] = useState<number>(80);
   const [isRecording, setIsRecording] = useState<boolean>(false);
@@ -406,6 +408,7 @@ export function useStudioDirector() {
         }
         if (data.mainPort) setMainPort(data.mainPort);
         if (data.auxPort) setAuxPort(data.auxPort);
+        if (data.httpsPort) setHttpsPort(data.httpsPort);
         if (data.cameras) applyCameraListRef.current(data.cameras);
       })
       .catch(err => console.warn('Could not pre-fetch studio info:', err));
@@ -440,7 +443,7 @@ export function useStudioDirector() {
           const msg: SignalMessage = JSON.parse(event.data);
           switch (msg.type) {
             case 'DIRECTOR_SYNC': {
-              const { otp, liveCameraId: syncLiveId, cameras, hostIps: syncIps, mainPort: mPort, auxPort: aPort } = msg.payload;
+              const { otp, liveCameraId: syncLiveId, cameras, hostIps: syncIps, mainPort: mPort, auxPort: aPort, httpsPort: hPort } = msg.payload;
               if (otp) setOtp(otp);
               if (syncLiveId !== undefined) {
                 setLiveCameraId(syncLiveId);
@@ -452,6 +455,7 @@ export function useStudioDirector() {
               }
               if (mPort) setMainPort(mPort);
               if (aPort) setAuxPort(aPort);
+              if (hPort) setHttpsPort(hPort);
               applyCameraListRef.current(cameras || []);
               break;
             }
@@ -819,54 +823,77 @@ export function useStudioDirector() {
     });
   }, []);
 
-  // Virtual Camera management
-  const addVirtualCamera = useCallback((slotNumber: number) => {
-    const existing = virtualCleanupsRef.current.get(slotNumber);
-    if (existing) existing();
+  // Local sources (simulator test feeds and webcams on this machine) share one slot path.
+  const attachLocalSource = useCallback(
+    (
+      slotNumber: number,
+      id: string,
+      name: string,
+      stream: MediaStream,
+      stop: () => void,
+      extra: Partial<CameraSlotData>
+    ) => {
+      const existing = virtualCleanupsRef.current.get(slotNumber);
+      if (existing) existing();
 
-    const virtualId = `virtual-${slotNumber}-${Date.now()}`;
-    const virtualName = `Virtual Cam ${slotNumber}`;
-    const { stream, stop } = createVirtualCameraStream(slotNumber, virtualName);
+      virtualCleanupsRef.current.set(slotNumber, stop);
+      streamsRef.current.set(id, stream);
+      if (visionAnalyzerRef.current) {
+        visionAnalyzerRef.current.registerCamera(id, stream);
+      }
 
-    virtualCleanupsRef.current.set(slotNumber, stop);
-    streamsRef.current.set(virtualId, stream);
-    if (visionAnalyzerRef.current) {
-      visionAnalyzerRef.current.registerCamera(virtualId, stream);
-    }
+      const meter = new AudioMeter(level => {
+        setSlots(prev =>
+          prev.map(s => (s.slot === slotNumber ? { ...s, audioLevel: level } : s))
+        );
+      });
+      meter.attachStream(stream);
+      audioMetersRef.current.set(id, meter);
 
-    const meter = new AudioMeter(level => {
       setSlots(prev =>
-        prev.map(s => (s.slot === slotNumber ? { ...s, audioLevel: level } : s))
+        prev.map(slot =>
+          slot.slot === slotNumber
+            ? {
+                ...slot,
+                id,
+                name,
+                isLive: false,
+                isAudioMuted: true,
+                profile: 'PREVIEW',
+                isConnected: true,
+                isVirtual: true,
+                stream,
+                resolution: '640x360',
+                fps: 30,
+                ...extra,
+              }
+            : slot
+        )
       );
-    });
-    meter.attachStream(stream);
-    audioMetersRef.current.set(virtualId, meter);
+    },
+    []
+  );
 
-    setSlots(prev =>
-      prev.map(slot =>
-        slot.slot === slotNumber
-          ? {
-              ...slot,
-              id: virtualId,
-              name: virtualName,
-              isLive: false,
-              isAudioMuted: true,
-              profile: 'PREVIEW',
-              isConnected: true,
-              isVirtual: true,
-              stream,
-              resolution: '640x360',
-              fps: 30,
-            }
-          : slot
-      )
-    );
-  }, []);
+  const addVirtualCamera = useCallback(
+    (slotNumber: number) => {
+      const virtualName = `Virtual Cam ${slotNumber}`;
+      const { stream, stop } = createVirtualCameraStream(slotNumber, virtualName);
+      attachLocalSource(slotNumber, `virtual-${slotNumber}-${Date.now()}`, virtualName, stream, stop, {
+        localSource: 'simulator',
+      });
+    },
+    [attachLocalSource]
+  );
 
   const removeVirtualCamera = useCallback((slotNumber: number) => {
     const targetSlot = slotsRef.current.find(s => s.slot === slotNumber);
     if (targetSlot && targetSlot.id && visionAnalyzerRef.current) {
       visionAnalyzerRef.current.unregisterCamera(targetSlot.id);
+    }
+    if (targetSlot?.id) {
+      audioMetersRef.current.get(targetSlot.id)?.stop();
+      audioMetersRef.current.delete(targetSlot.id);
+      streamsRef.current.delete(targetSlot.id);
     }
     const stop = virtualCleanupsRef.current.get(slotNumber);
     if (stop) {
@@ -893,6 +920,38 @@ export function useStudioDirector() {
           : slot
       )
     );
+  }, []);
+
+  // Webcam on this machine → slot. Throws DOMException on permission / busy device (caller shows it).
+  const addWebcamCamera = useCallback(
+    async (slotNumber: number, device: WebcamDevice) => {
+      const stream = await openWebcam(device);
+      const video = stream.getVideoTracks()[0];
+      const settings = video?.getSettings();
+      const stop = () => stream.getTracks().forEach(t => t.stop());
+      attachLocalSource(
+        slotNumber,
+        `webcam-${slotNumber}-${Date.now()}`,
+        device.label || `Webcam ${slotNumber}`,
+        stream,
+        stop,
+        {
+          localSource: 'webcam',
+          deviceId: device.deviceId,
+          resolution: settings?.width ? `${settings.width}x${settings.height}` : '1280x720',
+          fps: Math.round(settings?.frameRate ?? 30),
+        }
+      );
+      // Unplugged webcam frees its slot. (Our own track.stop() does not fire 'ended'.)
+      video?.addEventListener('ended', () => removeVirtualCamera(slotNumber));
+    },
+    [attachLocalSource, removeVirtualCamera]
+  );
+
+  // Release webcams / simulator feeds when the studio page unmounts, so camera lights turn off.
+  useEffect(() => {
+    const cleanups = virtualCleanupsRef.current;
+    return () => cleanups.forEach(stop => stop());
   }, []);
 
   // Program Recording
@@ -986,6 +1045,7 @@ export function useStudioDirector() {
     hostIps,
     mainPort,
     auxPort,
+    httpsPort,
     isWsConnected,
     masterVolume,
     setMasterVolume,
@@ -1006,6 +1066,7 @@ export function useStudioDirector() {
     regenerateOtp,
     addVirtualCamera,
     removeVirtualCamera,
+    addWebcamCamera,
     startRecording,
     stopRecording,
     takeSnapshot,

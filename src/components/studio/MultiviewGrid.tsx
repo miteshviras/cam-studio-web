@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { CameraSlotData } from '@/types/cam-studio';
 import { CameraSlotCard } from './CameraSlotCard';
+import { WebcamDevice } from '@/lib/webcam';
 import {
   LayoutGrid,
   Plus,
@@ -22,6 +23,7 @@ interface MultiviewGridProps {
   onKick: (cameraId: string) => void;
   onAddVirtual: (slot: number) => void;
   onRemoveVirtual: (slot: number) => void;
+  onAddWebcam?: (slot: number, device: WebcamDevice) => Promise<void>;
   onOpenMobileModal?: () => void;
   onPopoutWindow?: () => void;
   onOpenNewTab?: () => void;
@@ -37,12 +39,14 @@ export function MultiviewGrid({
   onKick,
   onAddVirtual,
   onRemoveVirtual,
+  onAddWebcam,
   onOpenMobileModal,
   onPopoutWindow,
   onOpenNewTab,
   isPopout = false,
   onRedock,
 }: MultiviewGridProps) {
+  const usedWebcamIds = slots.flatMap(s => (s.localSource === 'webcam' && s.deviceId ? [s.deviceId] : []));
   const [activeFilter, setActiveFilter] = useState<'all' | 'online' | 'virtual'>('all');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -57,11 +61,11 @@ export function MultiviewGrid({
   };
 
   const onlineCount = slots.filter(s => s.isConnected).length;
-  const virtualCount = slots.filter(s => s.isVirtual).length;
+  const virtualCount = slots.filter(s => s.localSource === 'simulator').length;
 
   const filteredSlots = slots.filter(slot => {
     if (activeFilter === 'online') return slot.isConnected;
-    if (activeFilter === 'virtual') return slot.isVirtual;
+    if (activeFilter === 'virtual') return slot.localSource === 'simulator';
     return true;
   });
 
@@ -195,6 +199,8 @@ export function MultiviewGrid({
             onKick={() => slot.id && onKick(slot.id)}
             onAddVirtual={() => onAddVirtual(slot.slot)}
             onRemoveVirtual={() => onRemoveVirtual(slot.slot)}
+            onAddWebcam={onAddWebcam && (device => onAddWebcam(slot.slot, device))}
+            usedWebcamIds={usedWebcamIds}
             onOpenQrModal={onOpenMobileModal}
           />
         ))}

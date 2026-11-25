@@ -21,6 +21,7 @@ interface MobileConnectModalProps {
   hostIps: string[];
   mainPort: number;
   auxPort: number | null;
+  httpsPort?: number | null;
 }
 
 export function MobileConnectModal({
@@ -30,6 +31,7 @@ export function MobileConnectModal({
   hostIps,
   mainPort,
   auxPort,
+  httpsPort,
 }: MobileConnectModalProps) {
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
   const [copiedOtp, setCopiedOtp] = useState(false);
@@ -40,9 +42,11 @@ export function MobileConnectModal({
   const flutterPort = auxPort || 8080;
   const flutterAddress = `${primaryIp}:${flutterPort}`;
   const mainAddress = `${primaryIp}:${mainPort}`;
-  const qrConnectUrl = typeof window !== 'undefined'
-    ? `${window.location.protocol}//${mainAddress}/camera?host=${primaryIp}&port=${flutterPort}&otp=${otp}`
-    : `http://${mainAddress}/camera?host=${primaryIp}&port=${flutterPort}&otp=${otp}`;
+  // Browsers block the camera on plain http:// LAN addresses, so the shared link uses the HTTPS port.
+  // The Flutter app reads host/port from the query, so the same QR works for both.
+  const webCameraBase = httpsPort ? `https://${primaryIp}:${httpsPort}` : `http://${mainAddress}`;
+  const qrConnectUrl = `${webCameraBase}/camera?host=${primaryIp}&port=${flutterPort}&otp=${otp}`;
+  const webCameraLink = `${webCameraBase}/camera?otp=${otp}`;
 
   const copyText = async (text: string, key: string) => {
     await copyToClipboard(text);
@@ -229,26 +233,47 @@ export function MobileConnectModal({
             </div>
           </div>
 
-          {/* Web Camera Fallback */}
-          <div className="p-3 rounded-xl bg-indigo-950/40 border border-indigo-900/60 flex items-center justify-between gap-3 text-xs">
-            <div>
-              <div className="font-bold text-indigo-300 flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5" />
-                Browser Web Camera Alternative
+          {/* Web Camera link: any laptop / PC / phone browser can join as a camera */}
+          <div className="p-3 rounded-xl bg-indigo-950/40 border border-indigo-900/60 space-y-2 text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="font-bold text-indigo-300 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5" />
+                  Web Camera Link
+                </div>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  Open on any laptop, PC or phone on this Wi-Fi to use its webcam or phone camera. No app needed.
+                </p>
               </div>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
-                Don&apos;t have the Flutter APK installed? Open the web camera directly on mobile Safari/Chrome.
-              </p>
+              <a
+                href={webCameraLink}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+              >
+                Open
+                <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
-            <a
-              href={`/camera`}
-              target="_blank"
-              rel="noreferrer"
-              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
-            >
-              Open Camera
-              <ExternalLink className="w-3 h-3" />
-            </a>
+            <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-zinc-900 border border-indigo-900/60 font-mono">
+              <span className="text-indigo-200 truncate min-w-0">{webCameraLink}</span>
+              <button
+                onClick={() => copyText(webCameraLink, 'webcam')}
+                className="p-1 hover:text-white text-zinc-400 shrink-0"
+                title="Copy web camera link"
+              >
+                {copiedIp === 'webcam' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              {httpsPort
+                ? 'First time on each device the browser warns about the certificate. Choose Advanced → Proceed; it is this studio computer.'
+                : 'HTTPS is off, so only this computer can use its camera from the link. Start the server with HTTPS_PORT set to share it.'}
+            </p>
           </div>
         </div>
 

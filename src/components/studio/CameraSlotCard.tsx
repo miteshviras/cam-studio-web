@@ -2,7 +2,9 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { CameraSlotData } from '@/types/cam-studio';
+import { listWebcams, webcamErrorMessage, WebcamDevice } from '@/lib/webcam';
 import {
+  Webcam,
   Radio,
   Pencil,
   Trash2,
@@ -26,7 +28,11 @@ interface CameraSlotCardProps {
   onAddVirtual: () => void;
   onRemoveVirtual: () => void;
   onOpenQrModal?: () => void;
+  onAddWebcam?: (device: WebcamDevice) => Promise<void>;
+  usedWebcamIds?: string[]; // webcams already feeding another slot
 }
+
+type WebcamPickerState = { devices: WebcamDevice[] | null; error?: string; opening?: string };
 
 export function CameraSlotCard({
   slot,
@@ -37,11 +43,34 @@ export function CameraSlotCard({
   onAddVirtual,
   onRemoveVirtual,
   onOpenQrModal,
+  onAddWebcam,
+  usedWebcamIds = [],
 }: CameraSlotCardProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isEditingName, setIsEditingName] = useState(false);
   const [editNameValue, setEditNameValue] = useState(slot.name);
   const [isVideoActive, setIsVideoActive] = useState(false);
+  const [webcamPicker, setWebcamPicker] = useState<WebcamPickerState | null>(null);
+
+  const openWebcamPicker = async () => {
+    setWebcamPicker({ devices: null });
+    try {
+      setWebcamPicker({ devices: await listWebcams() });
+    } catch (err) {
+      setWebcamPicker({ devices: [], error: webcamErrorMessage(err) });
+    }
+  };
+
+  const pickWebcam = async (device: WebcamDevice) => {
+    if (!onAddWebcam) return;
+    setWebcamPicker(p => ({ devices: p?.devices ?? [], opening: device.deviceId }));
+    try {
+      await onAddWebcam(device);
+      setWebcamPicker(null);
+    } catch (err) {
+      setWebcamPicker(p => ({ devices: p?.devices ?? [], error: webcamErrorMessage(err) }));
+    }
+  };
 
   useEffect(() => {
     setEditNameValue(slot.name);
@@ -175,6 +204,18 @@ export function CameraSlotCard({
               <Sparkles className="w-2.5 h-2.5 text-amber-400" />
               Simulate
             </button>
+            {onAddWebcam && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  openWebcamPicker();
+                }}
+                className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#1d212d] hover:bg-[#262b3a] text-sky-400 border border-sky-500/30 flex items-center gap-1 transition-all"
+              >
+                <Webcam className="w-2.5 h-2.5" />
+                Webcam
+              </button>
+            )}
             {onOpenQrModal && (
               <button
                 onClick={e => {
@@ -188,6 +229,56 @@ export function CameraSlotCard({
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Webcam picker: choose which local webcam feeds this slot */}
+      {!isConnected && webcamPicker && (
+        <div
+          onClick={e => e.stopPropagation()}
+          className="absolute inset-0 z-20 bg-[#0f1117]/95 p-2 flex flex-col gap-1.5 overflow-y-auto"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono font-bold text-white uppercase tracking-wider">
+              Webcam → CAM {slot.slot}
+            </span>
+            <button
+              onClick={() => setWebcamPicker(null)}
+              aria-label="Close webcam list"
+              className="p-0.5 rounded text-[#8a90a2] hover:text-white hover:bg-[#262b3a]"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+          {webcamPicker.error && (
+            <p className="text-[10px] leading-snug text-red-300 bg-red-950/60 border border-red-800/60 rounded px-1.5 py-1">
+              {webcamPicker.error}
+            </p>
+          )}
+          {webcamPicker.devices === null ? (
+            <p className="text-[10px] font-mono text-[#8a90a2]">Looking for webcams…</p>
+          ) : webcamPicker.devices.length === 0 && !webcamPicker.error ? (
+            <p className="text-[10px] font-mono text-[#8a90a2]">No webcams found. Plug one in, then reopen this list.</p>
+          ) : (
+            webcamPicker.devices.map((device, i) => {
+              const inUse = usedWebcamIds.includes(device.deviceId);
+              const opening = webcamPicker.opening === device.deviceId;
+              return (
+                <button
+                  key={device.deviceId || i}
+                  disabled={inUse || !!webcamPicker.opening}
+                  onClick={() => pickWebcam(device)}
+                  className="text-left text-[11px] px-2 py-1 rounded bg-[#1d212d] border border-[#262b3a] text-[#e2e4ea] hover:border-sky-500/50 hover:bg-[#262b3a] disabled:opacity-50 disabled:hover:border-[#262b3a] flex items-center gap-1.5 transition-all"
+                >
+                  <Webcam className="w-3 h-3 flex-none text-sky-400" />
+                  <span className="truncate min-w-0">{device.label || `Camera ${i + 1}`}</span>
+                  <span className="ml-auto flex-none text-[9px] font-mono text-[#8a90a2]">
+                    {opening ? 'OPENING…' : inUse ? 'IN USE' : ''}
+                  </span>
+                </button>
+              );
+            })
+          )}
         </div>
       )}
 
@@ -281,12 +372,22 @@ export function CameraSlotCard({
                   ? 'bg-red-600 text-white shadow-sm shadow-red-500/50 animate-pulse'
                   : isPreview
                   ? 'bg-emerald-500 text-black font-extrabold'
+                  : slot.localSource === 'webcam'
+                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                   : isVirtual
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                   : 'bg-[#161922] text-emerald-400 border border-emerald-500/30'
               }`}
             >
-              {isLive ? '● LIVE' : isPreview ? 'PVW READY' : isVirtual ? 'SIMULATOR' : 'STANDBY'}
+              {isLive
+                ? '● LIVE'
+                : isPreview
+                ? 'PVW READY'
+                : slot.localSource === 'webcam'
+                ? 'WEBCAM'
+                : isVirtual
+                ? 'SIMULATOR'
+                : 'STANDBY'}
             </span>
           )}
 
@@ -301,7 +402,13 @@ export function CameraSlotCard({
                   onKick();
                 }
               }}
-              title={slot.isVirtual ? 'Remove virtual camera' : 'Disconnect camera unit'}
+              title={
+                slot.localSource === 'webcam'
+                  ? 'Remove webcam'
+                  : slot.isVirtual
+                  ? 'Remove virtual camera'
+                  : 'Disconnect camera unit'
+              }
               className="opacity-0 group-hover:opacity-100 p-1 hover:bg-red-600/30 rounded text-[#8a90a2] hover:text-red-400 transition-all"
             >
               <Trash2 className="w-3 h-3" />

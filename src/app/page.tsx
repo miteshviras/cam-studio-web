@@ -21,6 +21,7 @@ export default function StudioHomePage() {
     hostIps,
     mainPort,
     auxPort,
+    httpsPort,
     isWsConnected,
     masterVolume,
     setMasterVolume,
@@ -41,6 +42,7 @@ export default function StudioHomePage() {
     regenerateOtp,
     addVirtualCamera,
     removeVirtualCamera,
+    addWebcamCamera,
     startRecording,
     stopRecording,
     takeSnapshot,
@@ -66,10 +68,10 @@ export default function StudioHomePage() {
 
   // Toggle Virtual Simulator for all empty slots
   const handleToggleSimulator = () => {
-    const hasVirtual = slots.some(s => s.isVirtual);
+    const hasVirtual = slots.some(s => s.localSource === 'simulator');
     if (hasVirtual) {
       slots.forEach(s => {
-        if (s.isVirtual) removeVirtualCamera(s.slot);
+        if (s.localSource === 'simulator') removeVirtualCamera(s.slot);
       });
     } else {
       const emptySlots = slots.filter(s => !s.isConnected);
@@ -148,7 +150,7 @@ export default function StudioHomePage() {
           takeSnapshot(video);
         }}
         onToggleSimulator={handleToggleSimulator}
-        isSimulatorActive={slots.some(s => s.isVirtual)}
+        isSimulatorActive={slots.some(s => s.localSource === 'simulator')}
       />
 
       {/* Main Studio Viewport */}
@@ -235,6 +237,7 @@ export default function StudioHomePage() {
                     onKick={kickCamera}
                     onAddVirtual={addVirtualCamera}
                     onRemoveVirtual={removeVirtualCamera}
+                    onAddWebcam={addWebcamCamera}
                     onOpenMobileModal={() => setIsMobileModalOpen(true)}
                     isPopout={true}
                     onRedock={() => setIsMultiviewPoppedOut(false)}
@@ -281,6 +284,7 @@ export default function StudioHomePage() {
               onKick={kickCamera}
               onAddVirtual={addVirtualCamera}
               onRemoveVirtual={removeVirtualCamera}
+              onAddWebcam={addWebcamCamera}
               onOpenMobileModal={() => setIsMobileModalOpen(true)}
               onPopoutWindow={() => setIsMultiviewPoppedOut(true)}
               onOpenNewTab={() => window.open('/multiview', '_blank')}
@@ -308,6 +312,7 @@ export default function StudioHomePage() {
         hostIps={hostIps}
         mainPort={mainPort}
         auxPort={auxPort}
+        httpsPort={httpsPort}
       />
     </div>
   );

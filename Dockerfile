@@ -36,15 +36,12 @@ RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
 
 # Copy runtime assets, compiled Next.js build, and custom server
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/server.mjs ./server.mjs
-COPY --from=builder /app/next.config.ts ./next.config.ts
-
-# Grant ownership to nextjs user
-RUN chown -R nextjs:nodejs /app
+COPY --from=builder --chown=nextjs:nodejs /app/package.json ./package.json
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules ./node_modules
+COPY --from=builder --chown=nextjs:nodejs /app/.next ./.next
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/server.mjs ./server.mjs
+COPY --from=builder --chown=nextjs:nodejs /app/next.config.ts ./next.config.ts
 
 USER nextjs
 
@@ -53,7 +50,7 @@ EXPOSE 3000 8080
 
 # Container Healthcheck verifying Studio REST API status
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:3000/api/studio-info || exit 1
+  CMD wget --no-verbose --tries=1 --spider http://localhost:${PORT}/api/studio-info || exit 1
 
 # Start CamStudio Web Host
 CMD ["node", "server.mjs"]

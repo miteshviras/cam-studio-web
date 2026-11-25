@@ -25,6 +25,7 @@ export default function MultiviewPage() {
     hostIps,
     mainPort,
     auxPort,
+    httpsPort,
     isWsConnected,
     takeLive,
     takePreview,
@@ -34,6 +35,7 @@ export default function MultiviewPage() {
     kickCamera,
     addVirtualCamera,
     removeVirtualCamera,
+    addWebcamCamera,
   } = useStudioDirector();
 
   const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
@@ -172,6 +174,7 @@ export default function MultiviewPage() {
           onKick={kickCamera}
           onAddVirtual={addVirtualCamera}
           onRemoveVirtual={removeVirtualCamera}
+          onAddWebcam={addWebcamCamera}
           onOpenMobileModal={() => setIsMobileModalOpen(true)}
         />
       </main>
@@ -184,6 +187,7 @@ export default function MultiviewPage() {
         hostIps={hostIps}
         mainPort={mainPort}
         auxPort={auxPort}
+        httpsPort={httpsPort}
       />
     </div>
   );

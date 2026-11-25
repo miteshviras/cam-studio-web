@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import Image from 'next/image';
+import { listWebcams, webcamErrorMessage, WebcamDevice } from '@/lib/webcam';
 import {
-  Video,
   Radio,
-  Camera,
   RefreshCw,
   Wifi,
   Pencil,
@@ -21,7 +21,8 @@ export default function CameraUnitPage() {
   const [isLive, setIsLive] = useState(false);
   const [slot, setSlot] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+  const [cameras, setCameras] = useState<WebcamDevice[]>([]);
+  const [cameraId, setCameraId] = useState('');
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -53,32 +54,76 @@ export default function CameraUnitPage() {
     };
   }, []);
 
-  const startCamera = async (mode: 'user' | 'environment') => {
+  // Opens a camera (default: back camera on phones, first webcam on laptops). While streaming,
+  // the new tracks are swapped into the live WebRTC connection without reconnecting.
+  const startCamera = async (camId?: string) => {
     try {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach(t => t.stop());
-      }
+      // Stop first: many phones can't open a second camera while one is running.
+      streamRef.current?.getTracks().forEach(t => t.stop());
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: mode,
+          ...(camId ? { deviceId: { exact: camId } } : { facingMode: 'environment' }),
           width: { ideal: 1280 },
           height: { ideal: 720 },
         },
         audio: true,
       });
-
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play().catch(() => {});
+
+      const pc = pcRef.current;
+      if (pc) {
+        for (const track of stream.getTracks()) {
+          await pc.getSenders().find(s => s.track?.kind === track.kind)?.replaceTrack(track);
+        }
       }
+
+      setErrorMsg(null);
+      setCameraId(stream.getVideoTracks()[0]?.getSettings().deviceId ?? camId ?? '');
+      setCameras(await listWebcams()); // names are readable once permission is granted
       return stream;
-    } catch (err: any) {
-      setErrorMsg('Camera & microphone permissions required: ' + err.message);
+    } catch (err) {
+      setErrorMsg(webcamErrorMessage(err));
       return null;
     }
   };
+
+  const switchCamera = () => {
+    if (cameras.length < 2) return;
+    const i = cameras.findIndex(c => c.deviceId === cameraId);
+    startCamera(cameras[(i + 1) % cameras.length].deviceId);
+  };
+
+  // Camera access needs HTTPS on any address other than localhost: hop to the studio's HTTPS port,
+  // otherwise open the camera preview straight away.
+  useEffect(() => {
+    if (!window.isSecureContext) {
+      fetch('/api/studio-info')
+        .then(r => r.json())
+        .then(info => {
+          if (info.httpsPort) {
+            const { hostname, pathname, search } = window.location;
+            window.location.replace(`https://${hostname}:${info.httpsPort}${pathname}${search}`);
+          } else {
+            setErrorMsg('This browser only allows the camera on a secure (https://) link. Ask the director for the Web Camera Link.');
+          }
+        })
+        .catch(() => setErrorMsg('Could not reach the studio. Check that this device is on the same Wi-Fi.'));
+      return;
+    }
+    // State updates inside startCamera all happen after `await getUserMedia`, not synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    startCamera();
+  }, []);
+
+  // Show the current stream in whichever <video> is on screen (setup preview or viewfinder).
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && streamRef.current && video.srcObject !== streamRef.current) {
+      video.srcObject = streamRef.current;
+      video.play().catch(() => {});
+    }
+  });
 
   const handleJoin = async () => {
     if (otp.length < 6) {
@@ -87,7 +132,7 @@ export default function CameraUnitPage() {
     }
 
     setErrorMsg(null);
-    const stream = await startCamera(facingMode);
+    const stream = streamRef.current ?? (await startCamera(cameraId || undefined));
     if (!stream) return;
 
     try {
@@ -247,19 +292,6 @@ export default function CameraUnitPage() {
     }
   };
 
-  const toggleCameraFacing = async () => {
-    const nextMode = facingMode === 'user' ? 'environment' : 'user';
-    setFacingMode(nextMode);
-    const newStream = await startCamera(nextMode);
-    if (newStream && pcRef.current) {
-      const videoTrack = newStream.getVideoTracks()[0];
-      const sender = pcRef.current.getSenders().find(s => s.track?.kind === 'video');
-      if (sender && videoTrack) {
-        sender.replaceTrack(videoTrack);
-      }
-    }
-  };
-
   // Viewfinder Screen when Connected
   if (isConnected) {
     return (
@@ -306,13 +338,18 @@ export default function CameraUnitPage() {
 
         {/* Bottom Camera Controls */}
         <div className="relative z-10 p-4 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-center justify-between text-white">
-          <button
-            onClick={toggleCameraFacing}
-            className="p-3 rounded-full bg-zinc-900/80 border border-zinc-700/80 hover:bg-zinc-800 text-white shadow-lg"
-            title="Switch Front/Back Camera"
-          >
-            <RefreshCw className="w-5 h-5" />
-          </button>
+          {cameras.length > 1 ? (
+            <button
+              onClick={switchCamera}
+              className="p-3 rounded-full bg-zinc-900/80 border border-zinc-700/80 hover:bg-zinc-800 text-white shadow-lg"
+              title="Switch to next camera"
+              aria-label="Switch to next camera"
+            >
+              <RefreshCw className="w-5 h-5" />
+            </button>
+          ) : (
+            <span className="w-11" />
+          )}
 
           <div className="text-xs font-mono bg-black/60 px-3 py-1.5 rounded-full border border-zinc-800 text-zinc-300">
             {isLive ? 'TRANSMITTING HD PROGRAM' : 'STANDBY PREVIEW (600kbps)'}
@@ -336,9 +373,7 @@ export default function CameraUnitPage() {
     <div className="min-h-screen bg-zinc-950 text-white flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-sm rounded-2xl bg-zinc-900 border border-zinc-800 p-6 shadow-2xl">
         <div className="flex items-center gap-3 mb-5">
-          <div className="w-10 h-10 rounded-xl bg-red-600/20 border border-red-500/40 flex items-center justify-center text-red-500">
-            <Camera className="w-5 h-5" />
-          </div>
+          <Image src="/logo.svg" alt="CamStudio" width={40} height={40} unoptimized className="rounded-xl ring-1 ring-zinc-800" />
           <div>
             <h1 className="text-base font-bold text-zinc-100">CamStudio Camera Unit</h1>
             <p className="text-xs text-zinc-400">Stream camera feed to Director Host</p>
@@ -352,6 +387,44 @@ export default function CameraUnitPage() {
         )}
 
         <div className="space-y-4">
+          {/* Live preview of the chosen camera */}
+          <div className="relative aspect-video rounded-xl overflow-hidden bg-black border border-zinc-800">
+            <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+            {!cameraId && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-zinc-500">
+                <span>Camera preview appears here</span>
+                {errorMsg && (
+                  <button
+                    onClick={() => startCamera()}
+                    className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium"
+                  >
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {cameras.length > 1 && (
+            <div>
+              <label htmlFor="camera-select" className="text-xs font-semibold text-zinc-300 block mb-1.5">
+                Camera ({cameras.length} found)
+              </label>
+              <select
+                id="camera-select"
+                value={cameraId}
+                onChange={e => startCamera(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-white text-sm focus:outline-none focus:border-red-500"
+              >
+                {cameras.map((cam, i) => (
+                  <option key={cam.deviceId || i} value={cam.deviceId}>
+                    {cam.label || `Camera ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div>
             <label className="text-xs font-semibold text-zinc-300 block mb-1.5">
               Device Name

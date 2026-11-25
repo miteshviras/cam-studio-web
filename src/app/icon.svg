@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Cam Studio app icon: full-bleed square (iOS / stores mask the corners themselves). -->
+  <defs>
+    <linearGradient id="cs-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1D212D"/>
+      <stop offset="1" stop-color="#0B0D13"/>
+    </linearGradient>
+    <mask id="cs-lens">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <rect x="490" y="0" width="44" height="1024" fill="#000"/>
+      <rect x="0" y="490" width="1024" height="44" fill="#000"/>
+      <circle cx="512" cy="512" r="96" fill="#000"/>
+    </mask>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#cs-bg)"/>
+  <g fill="none" stroke="#E2E4EA" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M196 310V196H310"/>
+    <path d="M714 196H828V310"/>
+    <path d="M828 714V828H714"/>
+    <path d="M310 828H196V714"/>
+  </g>
+  <g mask="url(#cs-lens)">
+    <circle cx="512" cy="512" r="248" fill="#10B981"/>
+    <path d="M512 512H264A248 248 0 0 1 512 264Z" fill="#EF4444"/>
+  </g>
+  <circle cx="512" cy="512" r="40" fill="#E2E4EA"/>
+</svg>

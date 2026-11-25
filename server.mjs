@@ -1,8 +1,13 @@
 import { createServer } from 'http';
+import { createServer as createHttpsServer } from 'https';
+import { X509Certificate } from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import next from 'next';
 import { WebSocketServer, WebSocket } from 'ws';
 import os from 'os';
 import { Bonjour } from 'bonjour-service';
+import { generate as generateCert } from 'selfsigned';
 
 const dev = process.env.NODE_ENV !== 'production';
 const app = next({ dev });
@@ -10,7 +15,50 @@ const handle = app.getRequestHandler();
 
 const MAIN_PORT = parseInt(process.env.PORT || '3000', 10);
 const AUX_PORT = parseInt(process.env.AUX_PORT || '8080', 10);
+// Browsers only allow camera access on localhost or HTTPS, so other laptops/phones
+// opening /camera over the LAN need this HTTPS port. HTTPS_PORT=0 disables it.
+const HTTPS_PORT = parseInt(process.env.HTTPS_PORT ?? '3443', 10) || 0;
 const MAX_CAMERAS = 8;
+
+// HTTPS_CERT + HTTPS_KEY (e.g. from mkcert) give a warning-free cert. Otherwise a self-signed
+// cert for this machine's IPs is cached in CERT_DIR, so each device accepts the warning only once.
+async function loadTlsCert() {
+  if (process.env.HTTPS_CERT && process.env.HTTPS_KEY) {
+    return { cert: fs.readFileSync(process.env.HTTPS_CERT), key: fs.readFileSync(process.env.HTTPS_KEY) };
+  }
+  const dir = process.env.CERT_DIR || path.join(process.cwd(), '.certs');
+  const files = { cert: path.join(dir, 'cert.pem'), key: path.join(dir, 'key.pem'), ips: path.join(dir, 'ips.txt') };
+  const ips = [...new Set(['127.0.0.1', ...getLocalIps()])];
+
+  try {
+    const cert = fs.readFileSync(files.cert, 'utf8');
+    const validForADay = new Date(new X509Certificate(cert).validTo) > new Date(Date.now() + 86_400_000);
+    if (validForADay && fs.readFileSync(files.ips, 'utf8') === ips.join(',')) {
+      return { cert, key: fs.readFileSync(files.key, 'utf8') };
+    }
+  } catch {
+    // No cached cert yet: generate below.
+  }
+
+  const pems = await generateCert([{ name: 'commonName', value: 'CamStudio Local' }], {
+    algorithm: 'sha256',
+    extensions: [
+      { name: 'basicConstraints', cA: false },
+      { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
+      { name: 'extKeyUsage', serverAuth: true },
+      { name: 'subjectAltName', altNames: [{ type: 2, value: 'localhost' }, ...ips.map(ip => ({ type: 7, ip }))] },
+    ],
+  });
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(files.cert, pems.cert);
+    fs.writeFileSync(files.key, pems.private);
+    fs.writeFileSync(files.ips, ips.join(','));
+  } catch (e) {
+    console.log(`ℹ️ Could not cache HTTPS cert in ${dir} (${e.code}); devices will see a new cert after restart.`);
+  }
+  return { cert: pems.cert, key: pems.private };
+}
 
 // Helper: Get local IPv4 addresses
 function getLocalIps() {
@@ -84,6 +132,7 @@ class StudioRoom {
       hostIps: getLocalIps(),
       mainPort: MAIN_PORT,
       auxPort: this.auxPort || null,
+      httpsPort: this.httpsPort || null,
       maxSlots: MAX_CAMERAS,
     };
   }
@@ -490,8 +539,8 @@ function handleCameraConnection(socket) {
 
 // Start Server
 app.prepare().then(() => {
-  // Main Next.js + WebSocket Server
-  const mainServer = createServer(async (req, res) => {
+  // Main Next.js + WebSocket Server (same handlers also serve the HTTPS port)
+  const requestHandler = async (req, res) => {
     try {
       const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const { pathname } = parsedUrl;
@@ -506,6 +555,7 @@ app.prepare().then(() => {
             hostIps: getLocalIps(),
             mainPort: MAIN_PORT,
             auxPort: studioRoom.auxPort || null,
+            httpsPort: studioRoom.httpsPort || null,
             maxSlots: MAX_CAMERAS,
             connectedCount: studioRoom.cameras.size,
             liveCameraId: studioRoom.liveCameraId,
@@ -521,14 +571,15 @@ app.prepare().then(() => {
       res.statusCode = 500;
       res.end('Internal Server Error');
     }
-  });
+  };
+  const mainServer = createServer(requestHandler);
 
   // Attach WebSocket to main server with selective upgrade handling
   const mainWss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   setupWebSocketServer(mainWss);
   const upgradeHandler = app.getUpgradeHandler();
 
-  mainServer.on('upgrade', async (req, socket, head) => {
+  const handleUpgrade = async (req, socket, head) => {
     try {
       const { pathname } = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       // Pass Next.js internal HMR upgrades to Next.js handler
@@ -544,7 +595,27 @@ app.prepare().then(() => {
     } catch (_) {
       socket.destroy();
     }
-  });
+  };
+  mainServer.on('upgrade', handleUpgrade);
+
+  if (HTTPS_PORT) {
+    loadTlsCert()
+      .then(tls => {
+        const httpsServer = createHttpsServer(tls, requestHandler);
+        httpsServer.on('upgrade', handleUpgrade);
+        httpsServer.on('error', err => {
+          studioRoom.httpsPort = null;
+          console.log(`ℹ️ HTTPS port ${HTTPS_PORT} unavailable (${err.code}). Web cameras on other devices won't get camera access.`);
+        });
+        studioRoom.httpsPort = HTTPS_PORT;
+        httpsServer.listen(HTTPS_PORT, () => {
+          getLocalIps().forEach(ip => {
+            console.log(`🔒 Web Camera link (HTTPS): https://${ip}:${HTTPS_PORT}/camera`);
+          });
+        });
+      })
+      .catch(err => console.log(`ℹ️ HTTPS disabled: ${err.message}`));
+  }
 
   mainServer.listen(MAIN_PORT, () => {
     const ips = getLocalIps();

@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import { copyToClipboard } from '@/lib/clipboard';
 import {
-  Video,
   Radio,
   Wifi,
   Copy,
@@ -116,9 +116,7 @@ export function StudioHeader({
       {/* Left: Studio Branding, On-Air Tally & Pairing PIN */}
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-red-600/90 flex items-center justify-center shadow-lg shadow-red-950/60 ring-1 ring-red-500/50">
-            <Video className="w-4 h-4 text-white" />
-          </div>
+          <Image src="/logo.svg" alt="CamStudio" width={32} height={32} unoptimized className="rounded-lg ring-1 ring-[#262b3a]" />
           <div>
             <div className="flex items-center gap-1.5">
               <span className="font-bold text-sm tracking-tight text-white uppercase font-sans">

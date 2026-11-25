@@ -10,9 +10,13 @@ services:
     ports:
       - "${PORT:-3000}:${PORT:-3000}"         # Web Director Interface & Main WebSocket Signaling
       - "${AUX_PORT:-8080}:${AUX_PORT:-8080}" # Dedicated Auxiliary Flutter Companion App WebSocket Signaling
+      - "${HTTPS_PORT:-3443}:${HTTPS_PORT:-3443}" # HTTPS for the Web Camera link (browsers need HTTPS for camera access)
     environment:
       - NODE_ENV=production
       - PORT=${PORT:-3000}
       - AUX_PORT=${AUX_PORT:-8080}
+      - HTTPS_PORT=${HTTPS_PORT:-3443}
+      # Self-signed cert cache (set PUBLIC_IP so the cert covers your LAN IP)
+      - CERT_DIR=/tmp/camstudio-certs
       # Your machine's LAN IP when running behind the Docker bridge (empty = auto-detect)
       - PUBLIC_IP=${PUBLIC_IP:-}

@@ -82,7 +82,9 @@ export interface CameraSlotData {
   isAudioMuted: boolean;
   profile: StreamProfile;
   isConnected: boolean;
-  isVirtual?: boolean;
+  isVirtual?: boolean; // local source on this machine (not a networked camera unit)
+  localSource?: 'simulator' | 'webcam';
+  deviceId?: string; // webcam device id when localSource === 'webcam'
   stream?: MediaStream | null;
   audioLevel?: number; // 0 to 100
   resolution?: string;
@@ -97,6 +99,7 @@ export interface StudioInfo {
   hostIps: string[];
   httpPort: number;
   auxPort: number | null;
+  httpsPort?: number | null;
   connectedCount: number;
   maxSlots: number;
   liveCameraId: string | null;

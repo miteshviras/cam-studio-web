@@ -43,3 +43,6 @@ next-env.d.ts
 
 # stitch designs
 /.stitch/
+
+# local HTTPS certs (server.mjs)
+/.certs/
