@@ -14,6 +14,10 @@ const MAX_CAMERAS = 8;
 
 // Helper: Get local IPv4 addresses
 function getLocalIps() {
+  const customIp = process.env.PUBLIC_IP || process.env.HOST_IP;
+  if (customIp && customIp.trim()) {
+    return [customIp.trim()];
+  }
   const interfaces = os.networkInterfaces();
   const addresses = [];
   for (const name of Object.keys(interfaces)) {
@@ -229,6 +233,17 @@ function handleDirectorConnection(socket) {
     })
   );
 
+  // Request fresh WebRTC offer from any currently connected cameras ONLY if this is the first active director
+  // (prevents secondary popout windows / multiview tabs from interrupting ongoing camera streams)
+  if (studioRoom.directors.size === 1) {
+    for (const cam of studioRoom.cameras.values()) {
+      studioRoom.sendToCamera(cam.id, {
+        type: 'REQUEST_OFFER',
+        payload: {},
+      });
+    }
+  }
+
   socket.on('message', raw => {
     try {
       const msg = JSON.parse(raw.toString());
@@ -274,8 +289,12 @@ function handleDirectorConnection(socket) {
                   payload: { reason: 'Kicked by director' },
                 })
               );
-              cam.socket.close();
             } catch (_) {}
+            setTimeout(() => {
+              try {
+                cam.socket.close();
+              } catch (_) {}
+            }, 100);
           }
           studioRoom.removeCamera(cameraId);
           break;
@@ -425,6 +444,7 @@ function handleCameraConnection(socket) {
 
         case 'WEBRTC_OFFER': {
           const { fromId, sdp, sdpType } = msg.payload || {};
+          console.log(`[Server] Relaying WEBRTC_OFFER from camera ${fromId}`);
           // Relay offer to director(s) so director web browser can establish WebRTC peer connection
           studioRoom.broadcastToDirectors({
             type: 'WEBRTC_OFFER',
@@ -503,9 +523,28 @@ app.prepare().then(() => {
     }
   });
 
-  // Attach WebSocket to main server
-  const mainWss = new WebSocketServer({ server: mainServer });
+  // Attach WebSocket to main server with selective upgrade handling
+  const mainWss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   setupWebSocketServer(mainWss);
+  const upgradeHandler = app.getUpgradeHandler();
+
+  mainServer.on('upgrade', async (req, socket, head) => {
+    try {
+      const { pathname } = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      // Pass Next.js internal HMR upgrades to Next.js handler
+      if (pathname.startsWith('/_next')) {
+        delete req.headers['sec-websocket-extensions'];
+        await upgradeHandler(req, socket, head);
+        return;
+      }
+
+      mainWss.handleUpgrade(req, socket, head, (ws) => {
+        mainWss.emit('connection', ws, req);
+      });
+    } catch (_) {
+      socket.destroy();
+    }
+  });
 
   mainServer.listen(MAIN_PORT, () => {
     const ips = getLocalIps();
@@ -527,7 +566,7 @@ app.prepare().then(() => {
       res.end('Cam Studio Auxiliary WebSocket Port active.');
     });
 
-    const auxWss = new WebSocketServer({ server: auxServer });
+    const auxWss = new WebSocketServer({ server: auxServer, perMessageDeflate: false });
     setupWebSocketServer(auxWss);
 
     auxServer.on('error', err => {
@@ -541,21 +580,21 @@ app.prepare().then(() => {
     });
   }
 
-  // Publish mDNS Bonjour service for CamStudio-Host (_camstudio._tcp)
+  // Publish mDNS Bonjour service for CamStudio-Host (_camstudio._tcp) on dedicated Flutter port
   try {
     const bonjour = new Bonjour();
     bonjour.publish({
       name: 'CamStudio-Host',
       type: 'camstudio',
       protocol: 'tcp',
-      port: MAIN_PORT,
+      port: AUX_PORT,
       txt: {
         version: '1.0.0',
         app: 'camstudio-web',
         maxCameras: '8',
       },
     });
-    console.log(`📡 mDNS service advertised as "_camstudio._tcp" on port ${MAIN_PORT}`);
+    console.log(`📡 mDNS service advertised as "_camstudio._tcp" on dedicated Flutter port ${AUX_PORT}`);
   } catch (e) {
     console.log(`ℹ️ Note: Local mDNS advertising skipped: ${e.message}`);
   }

@@ -1,103 +1,167 @@
-# CamStudio Web — 8-Camera Wireless Video Studio Switcher
+# 🎥 CamStudio Web — 8-Camera Wireless Video Studio Switcher
 
-A high-performance, real-time wireless multi-camera video production switcher built in **Next.js 16** (App Router, React 19, TypeScript, Tailwind CSS, WebRTC).
+A high-performance, real-time wireless multi-camera video production switcher built with **Next.js 16 (Turbopack)**, **React 19**, **TypeScript**, **Tailwind CSS**, and low-latency **LAN WebRTC**.
 
-It functions as the **Director Host Studio** where up to **8 mobile cameras** (running the companion [Cam-Studio-Flutter](file:///C:/Users/mitesh/StudioProjects/Cam-Studio-Flutter) app or mobile browsers) can connect wirelessly over local Wi-Fi or hotspot.
-
----
-
-## Key Features
-
-1. **Host Studio Room & OTP Pairing:**
-   - Automatically initializes a studio room with a secure **6-digit OTP pairing code**.
-   - Displays local Wi-Fi/Ethernet IP (e.g., `192.168.29.8:3000`).
-   - Integrated **mDNS / Bonjour broadcaster** (`_camstudio._tcp` on port 3000) allowing the Flutter app to auto-discover the host with zero typing.
-   - Auxiliary port listener on port `8080` (the default port in Flutter) for instant out-of-the-box connection.
-
-2. **8-Camera Multiview Switcher Grid (CAM 1 to CAM 8):**
-   - 8 dedicated camera slots with real-time video rendering.
-   - **Tally Feedback System**:
-     - **RED Border & Badge** for `LIVE • ON AIR`
-     - **GREEN Border & Badge** for `STANDBY` (connected & ready)
-     - **Dashed Border** for `EMPTY SLOT`
-   - Real-time **Audio VU Meters** (animated green-amber-red level bars).
-   - One-touch **`CUT / TAKE LIVE`** camera switching.
-   - **Bidirectional Live Renaming**: Director can rename any camera slot live, instantly synchronizing with the camera unit.
-   - Camera management: Kick/disconnect units.
-
-3. **Program (PGM) Monitor:**
-   - Prominent 16:9 broadcast monitor showing the switched live camera output.
-   - Active tally glow (`#EF4444`, 4px).
-   - Dynamic WebRTC dual-profile scaling (elevates live camera to `PROGRAM` 1280x720 @ 30fps, 3.5 Mbps; sets standby cameras to `PREVIEW` 640x360 @ 20fps, 600 kbps).
-   - Audio routing: unmuting only the active live camera to prevent acoustic echo and feedback.
-   - Master volume slider and audio mute controls.
-   - **Snapshot Capture**: Capture full-resolution PNG stills from the live program feed.
-   - **Program Recording**: Record live video broadcast with `MediaRecorder` and download as WebM.
-
-4. **Multi-Platform Camera Support:**
-   - **Native Mobile App**: Connects directly with [Cam-Studio-Flutter](file:///C:/Users/mitesh/StudioProjects/Cam-Studio-Flutter) on Android and iOS.
-   - **Web Camera Unit (`/camera`)**: Direct browser-based camera unit for zero-install connections on mobile Safari or Chrome.
-   - **Built-in Virtual Simulator**: 1-click test button to spawn virtual SMPTE test camera feeds (with color bars, bouncing indicators, timecodes, and audio tone) into any of the 8 slots.
+CamStudio Web operates as the **Director Host Studio** where up to **8 mobile cameras** (running the companion [Cam-Studio-Flutter](file:///C:/Users/mitesh/StudioProjects/Cam-Studio-Flutter) app or mobile browsers) connect wirelessly over local Wi-Fi or hotspot.
 
 ---
 
-## Getting Started
+## 🚀 Quick Start with Docker (Single Command)
 
-### 1. Start the Web Host Server
+You can launch the entire production studio with a single command using Docker and Docker Compose.
+
+### 1. Prerequisites
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows / macOS / Linux)
+
+### 2. Start Studio with Docker Compose
+Clone or navigate to the directory and run:
 
 ```bash
-cd c:\Users\mitesh\PersonalProjects\cam-studio-web
+# Start in detached background mode with automatic build
+docker compose up -d --build
+```
+
+Or using npm:
+```bash
+npm run docker:up
+```
+
+That's it! The container will compile the optimized Next.js production build, launch the custom WebRTC signaling server, and expose the ports:
+- **Director Web Switcher**: [http://localhost:3000](http://localhost:3000)
+- **Auxiliary Mobile Signaling Port**: `ws://<HOST_IP>:8080` (or `ws://<HOST_IP>:3000/ws`)
+
+### 3. Docker Management Commands
+```bash
+# View live server logs (OTP pairing code & connected devices)
+docker compose logs -f
+
+# Stop the studio container
+docker compose down
+
+# Restart the container
+docker compose restart
+```
+
+### 4. Docker Environment Configuration (Optional)
+If running inside a Docker bridge network where you want the exact LAN IP shown on the on-screen pairing QR code and console, you can pass `PUBLIC_IP` in `docker-compose.yml`:
+
+```yaml
+environment:
+  - NODE_ENV=production
+  - PORT=3000
+  - AUX_PORT=8080
+  - PUBLIC_IP=192.168.29.8  # Your computer's local Wi-Fi IP
+```
+
+---
+
+## 🛠️ Alternative Setup: Running Natively without Docker
+
+### 1. Install Dependencies
+```bash
+npm install
+```
+
+### 2. Development Mode
+```bash
 npm run dev
 ```
 
-The server will start and output:
+### 3. Production Mode (Optimized)
+```bash
+npm run build
+npm start
 ```
+
+When started, your terminal displays:
+```
+======================================================
 🎥 Cam Studio Web Host running!
 📡 Local Web Switcher:  http://localhost:3000
 📶 Network Studio URL:  http://192.168.29.8:3000
-📲 Flutter Connect IP:  192.168.29.8:3000 (or :8080)
-🔑 6-Digit Pairing OTP: [ 482910 ]
+📲 Flutter Connect IP:  192.168.29.8:3000 (aux: 8080)
+🔑 6-Digit Pairing OTP: [ 476783 ]
+======================================================
 ```
 
-Open `http://localhost:3000` in your web browser.
-
 ---
 
-### 2. Connect Mobile Camera Phones
+## 📱 Connecting Mobile Camera Units
 
-#### Option A: Using the Flutter Mobile App (Recommended)
+### Option A: Using the Flutter Mobile App (Recommended)
 1. Ensure both your computer and phone are connected to the same Wi-Fi network or phone mobile hotspot.
-2. Open the **Cam Studio** Flutter app on your phone.
+2. Launch the **Cam Studio** app on your phone ([Cam-Studio-Flutter](file:///C:/Users/mitesh/StudioProjects/Cam-Studio-Flutter)).
 3. Tap **Join as Camera**.
-4. The app will auto-discover **CamStudio-Host** (via mDNS), or enter `192.168.29.8:3000`.
-5. Enter the **6-digit OTP code** shown in the Web Studio header.
-6. Tap **Join Studio Session**.
-7. The camera feed will instantly appear in the next available slot (`CAM 1` to `CAM 8`)!
+4. The app automatically discovers **CamStudio-Host** (via mDNS `_camstudio._tcp`), or you can tap to scan the host QR code.
+5. Enter the **6-digit Pairing PIN** shown in the Web Studio header.
+6. Tap **Join Studio Session** — the phone camera feed immediately pairs into the next available slot (`CAM 1` to `CAM 8`)!
 
-#### Option B: Using Mobile Browser (No App Installation Required)
+### Option B: Zero-Install Mobile Browser (`/camera`)
 1. In the Web Studio header, click **Connect Mobile** to reveal the QR code.
-2. Scan the QR code with your phone's camera, or visit `http://<Host-IP>:3000/camera`.
-3. Enter the 6-digit OTP and tap **Connect as Camera Unit**.
+2. Scan the QR code with your phone camera, or navigate to `http://<HOST_IP>:3000/camera`.
+3. Enter the 6-digit PIN and tap **Connect as Camera Unit**.
 
-#### Option C: Built-in Simulator
+### Option C: Built-in Multi-Feed Simulator
 1. In the Web Studio header, click **Simulator**.
-2. Up to 8 virtual camera feeds will spawn instantly to test multiview, tally switching, and recording.
+2. Instantly spawns up to 8 virtual camera feeds with SMPTE color bars, bouncing indicators, real-time timecodes, and audio tone generators to test switching without physical hardware.
 
 ---
 
-## WebRTC LAN Signaling Protocol
+## 🎛️ Key Features & Capabilities
 
-The Web Host implements the exact protocol used by the Flutter mobile client:
+### 1. Multi-Cam Screen Composition
+Composite multiple camera feeds onto the Program (PGM) broadcast output:
+- **`SOLO`**: Standard fullscreen 1-Up master view.
+- **`PIP` (Picture-in-Picture)**: Master live stream with an inset preview feed in any corner (`Top-Left`, `Top-Right`, `Bottom-Left`, `Bottom-Right`). Click the PiP window anytime to swap/cut live.
+- **`SPLIT` (2-Up Side-by-Side)**: Dual-camera view with individual LIVE and PVW tally indicators.
+- **`QUAD` (4-Up 2x2 Matrix)**: 4 camera feeds displayed simultaneously with click-to-cut functionality.
+- Quick-switch layout toolbar available directly above the Program Monitor.
+
+### 2. Studio Visual Effects & Color Grading
+Access the visual effects suite by clicking **`✨ Visual FX & Auto-Director`**:
+- **8 Color Grading Presets**: `Raw / Clean`, `Cinematic`, `Teal & Orange`, `Noir B&W`, `Vivid Studio`, `Warm Golden`, `Vintage VHS`, and `Cyber Neon`.
+- **Image Calibration**: Real-time sliders for Brightness (50%–150%), Contrast (50%–150%), Saturation (0%–200%), and Soft Blur / Glow (0–8px).
+- **Lower-Third Broadcast Banner**: Customizable speaker name and subtitle badge.
+- **Watermark Bug**: Live broadcast bug (`● LIVE • CAMSTUDIO`).
+
+### 3. Motion Detection & AI Vision Quality Auto-Director
+- **Real-Time Client-Side Vision Analyzer**: Downsamples video frames to measure temporal pixel displacement (`motionScore` 0–100%) and spatial gradient variance (`clarityScore` 0–100%).
+- **Live Quality Badges**: Real-time scores and motion indicators displayed on every camera card.
+- **AI Auto-Director**: Automatically cuts to the camera with active motion and highest clarity score, with configurable sensitivity and minimum shot hold duration (default 4s) to prevent erratic switching.
+
+### 4. Dual Switcher Operating Modes
+- **Easy Mode**: Streamlined two-up broadcast stage with Preview (Next Up) and Program (Live On Air), Style transitions (Mix, Dip, Wipe, Stinger), and collapsible audio drawer.
+- **Pro Mode**: Full 12-column broadcast switcher deck featuring Master PGM Monitor, tactile T-Bar transition fader, 4-channel audio DSP strips, and 8-channel Crosspoint hardware bus.
+- **Pop-Out Multiview**: Detach the 8-channel camera grid into an independent floating window or open the dedicated `/multiview` tab for dual-monitor or multi-screen control rooms.
+
+---
+
+## 🔌 Network & Port Mapping
+
+| Port | Protocol | Purpose |
+| :--- | :--- | :--- |
+| **`3000`** | `HTTP / WebSocket` | Director Web Switcher UI, REST API (`/api/studio-info`), Web Camera (`/camera`), Multiview (`/multiview`), and Primary WebSocket signaling. |
+| **`8080`** | `WebSocket` | Dedicated auxiliary WebSocket listener for companion Flutter app auto-connections. |
+| **`5353`** | `UDP (mDNS)` | Local Bonjour discovery (`_camstudio._tcp`). |
+
+---
+
+## 🛡️ LAN WebRTC Signaling Protocol
 
 | Signal Type | Description |
 | :--- | :--- |
 | `JOIN_REQUEST` | Camera authenticates with OTP, deviceId, deviceName |
-| `JOIN_RESPONSE` | Host assigns slot (1–8) or returns `INVALID_OTP` / `ROOM_FULL` |
-| `WEBRTC_OFFER` | Camera sends SDP offer for LAN WebRTC connection |
+| `JOIN_RESPONSE` | Host assigns slot (1–8) or returns error (`INVALID_OTP`, `ROOM_FULL`) |
+| `WEBRTC_OFFER` | Camera sends SDP offer for LAN WebRTC stream |
 | `WEBRTC_ANSWER` | Host creates WebRTC answer to receive audio & video tracks |
-| `ICE_CANDIDATE` | Peer-to-peer ICE candidate exchange across LAN |
-| `SET_STREAM_PROFILE` | Commands camera to elevate to `PROGRAM` (720p 30fps) or standby `PREVIEW` (360p 20fps) |
-| `TALLY_STATE` | Broadcasts current live camera ID (tally border red vs green) |
-| `RENAME_DEVICE` | Bidirectional device renaming synchronized across all devices |
-| `CAMERA_LIST_UPDATE` | Real-time state synchronization of all 8 slots |
-| `DISCONNECT` | Graceful peer disconnection |
+| `ICE_CANDIDATE` | Bidirectional ICE candidate exchange across LAN |
+| `SET_STREAM_PROFILE` | Commands camera to switch between `PROGRAM` (720p 30fps) and `PREVIEW` (360p 20fps) |
+| `TALLY_STATE` | Broadcasts live camera ID (tally border red vs emerald) |
+| `RENAME_DEVICE` | Bidirectional device renaming synchronized in real-time |
+| `CAMERA_LIST_UPDATE` | State synchronization across all 8 camera channels |
+| `DISCONNECT` | Graceful peer teardown and slot release |
+
+---
+
+## 📄 License
+MIT License. Created for high-performance multi-camera live video production.

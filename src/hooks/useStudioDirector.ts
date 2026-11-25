@@ -1,9 +1,20 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { CameraSlotData, SignalMessage, CameraPeerSummary } from '@/types/cam-studio';
+import {
+  CameraSlotData,
+  SignalMessage,
+  CameraPeerSummary,
+  TransitionType,
+  MultiCamLayout,
+  PipPosition,
+  VideoFxSettings,
+  AutoDirectorConfig,
+  VisionScore,
+} from '@/types/cam-studio';
 import { AudioMeter } from '@/lib/audio-meter';
 import { createVirtualCameraStream } from '@/lib/virtual-camera';
+import { VisionAnalyzer } from '@/lib/vision-analyzer';
 
 const TOTAL_SLOTS = 8;
 
@@ -14,6 +25,7 @@ export function useStudioDirector() {
       id: null,
       name: `CAM ${i + 1}`,
       isLive: false,
+      isPreview: false,
       isAudioMuted: true,
       profile: 'PREVIEW',
       isConnected: false,
@@ -25,6 +37,11 @@ export function useStudioDirector() {
   );
 
   const [liveCameraId, setLiveCameraId] = useState<string | null>(null);
+  const [previewCameraId, setPreviewCameraId] = useState<string | null>(null);
+  const [transitionType, setTransitionType] = useState<TransitionType>('MIX');
+  const [tbarPosition, setTbarPosition] = useState<number>(0);
+  const [isTransitioning, setIsTransitioning] = useState<boolean>(false);
+  const [uptimeSeconds, setUptimeSeconds] = useState<number>(0);
   const [otp, setOtp] = useState<string>('------');
   const [hostIps, setHostIps] = useState<string[]>([]);
   const [mainPort, setMainPort] = useState<number>(3000);
@@ -34,15 +51,96 @@ export function useStudioDirector() {
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [recordDuration, setRecordDuration] = useState<number>(0);
 
+  // Multi-Cam Composition Layout & Effects States
+  const [multiCamLayout, setMultiCamLayout] = useState<MultiCamLayout>('SOLO');
+  const [pipPosition, setPipPosition] = useState<PipPosition>('bottom-right');
+  const [videoFx, setVideoFx] = useState<VideoFxSettings>({
+    preset: 'none',
+    brightness: 100,
+    contrast: 100,
+    saturate: 100,
+    blur: 0,
+    showLowerThird: false,
+    lowerThirdTitle: 'Cam Studio Host',
+    lowerThirdSubtitle: 'Live Studio Production',
+    showWatermark: true,
+  });
+
+  // AI Auto-Director Configuration State
+  const [autoDirectorConfig, setAutoDirectorConfig] = useState<AutoDirectorConfig>({
+    enabled: false,
+    sensitivity: 45,
+    minShotDurationSeconds: 4,
+    prioritizeMotion: true,
+    prioritizeClarity: true,
+  });
+  const [autoDirectorLog, setAutoDirectorLog] = useState<string | null>(null);
+
+  // References to preserve instances across re-renders
+  const slotsRef = useRef<CameraSlotData[]>(slots);
+  slotsRef.current = slots;
+  const liveCameraIdRef = useRef<string | null>(null);
+  const previewCameraIdRef = useRef<string | null>(null);
+  const hostIpsRef = useRef<string[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const remoteDescSetRef = useRef<Map<string, boolean>>(new Map());
+  const pendingCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const audioMetersRef = useRef<Map<string, AudioMeter>>(new Map());
   const streamsRef = useRef<Map<string, MediaStream>>(new Map());
   const virtualCleanupsRef = useRef<Map<number, () => void>>(new Map());
+  const visionAnalyzerRef = useRef<VisionAnalyzer | null>(null);
+  const autoDirectorConfigRef = useRef(autoDirectorConfig);
+  autoDirectorConfigRef.current = autoDirectorConfig;
+  const lastAutoSwitchTimeRef = useRef<number>(0);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Initialize auto switch baseline time on client mount
+  useEffect(() => {
+    lastAutoSwitchTimeRef.current = Date.now();
+  }, []);
+
+  // Uptime ticker
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setUptimeSeconds(prev => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Keep refs in sync with state
+  useEffect(() => {
+    liveCameraIdRef.current = liveCameraId;
+  }, [liveCameraId]);
+
+  useEffect(() => {
+    previewCameraIdRef.current = previewCameraId;
+  }, [previewCameraId]);
+
+  // Initialize Vision Analyzer
+  useEffect(() => {
+    const analyzer = new VisionAnalyzer(scores => {
+      setSlots(prev =>
+        prev.map(slot => {
+          const score = slot.id ? scores[slot.id] : undefined;
+          return score ? { ...slot, visionScore: score } : slot;
+        })
+      );
+    });
+    visionAnalyzerRef.current = analyzer;
+
+    return () => {
+      analyzer.destroy();
+      visionAnalyzerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    hostIpsRef.current = hostIps;
+  }, [hostIps]);
 
   // Send message to server
   const sendMessage = useCallback((msg: SignalMessage) => {
@@ -50,6 +148,8 @@ export function useStudioDirector() {
       wsRef.current.send(JSON.stringify(msg));
     }
   }, []);
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
 
   // Set audio routing based on live camera
   const updateAudioRouting = useCallback((activeLiveId: string | null) => {
@@ -60,98 +160,175 @@ export function useStudioDirector() {
       });
     });
   }, []);
+  const updateAudioRoutingRef = useRef(updateAudioRouting);
+  updateAudioRoutingRef.current = updateAudioRouting;
 
-  // Setup Peer Connection for a camera
-  const handleRemoteOffer = useCallback(
-    async (fromId: string, sdp: string, sdpType: string) => {
-      try {
-        let pc = peerConnectionsRef.current.get(fromId);
-        if (pc) {
-          pc.close();
+  // Handle incoming remote offer from camera unit
+  const handleRemoteOffer = useCallback(async (fromId: string, sdp: string, sdpType: string) => {
+    try {
+      console.log(`[WebRTC] Received offer from camera: ${fromId}`);
+      let pc = peerConnectionsRef.current.get(fromId);
+      if (pc) {
+        try { pc.close(); } catch (_) {}
+      }
+      streamsRef.current.delete(fromId);
+
+      remoteDescSetRef.current.set(fromId, false);
+      pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+        ],
+        bundlePolicy: 'max-bundle',
+      });
+      peerConnectionsRef.current.set(fromId, pc);
+
+      pc.oniceconnectionstatechange = () => {
+        console.log(`[WebRTC CAM ${fromId}] ICE state:`, pc?.iceConnectionState);
+      };
+
+      pc.onconnectionstatechange = () => {
+        console.log(`[WebRTC CAM ${fromId}] PeerConnection state:`, pc?.connectionState);
+      };
+
+      pc.onicecandidate = event => {
+        if (event.candidate) {
+          let candidateStr = event.candidate.candidate;
+          // Determine best LAN IP to replace .local mDNS anonymization
+          const primaryIp =
+            hostIpsRef.current[0] ||
+            (typeof window !== 'undefined' && window.location.hostname !== 'localhost'
+              ? window.location.hostname
+              : '192.168.29.8');
+
+          if (primaryIp && candidateStr.includes('.local')) {
+            candidateStr = candidateStr.replace(/[\w-]+\.local/g, primaryIp);
+          }
+
+          sendMessageRef.current({
+            type: 'ICE_CANDIDATE',
+            payload: {
+              fromId: 'host',
+              targetCameraId: fromId,
+              candidate: candidateStr,
+              sdpMid: event.candidate.sdpMid,
+              sdpMLineIndex: event.candidate.sdpMLineIndex,
+            },
+          });
+        }
+      };
+
+      pc.ontrack = event => {
+        console.log(`[WebRTC CAM ${fromId}] Track received:`, event.track.kind, event.track.id);
+
+        // Native WebRTC stream from event.streams[0] contains live synchronized audio & video
+        let stream = (event.streams && event.streams[0]) ? event.streams[0] : streamsRef.current.get(fromId);
+        if (!stream) {
+          stream = new MediaStream([event.track]);
+        } else if (!stream.getTracks().some(t => t.id === event.track.id)) {
+          stream.addTrack(event.track);
         }
 
-        pc = new RTCPeerConnection({
-          iceServers: [],
-        });
-        peerConnectionsRef.current.set(fromId, pc);
+        streamsRef.current.set(fromId, stream);
+        event.track.enabled = true;
 
-        pc.onicecandidate = event => {
-          if (event.candidate) {
-            sendMessage({
-              type: 'ICE_CANDIDATE',
-              payload: {
-                fromId: 'host',
-                targetCameraId: fromId,
-                candidate: event.candidate.candidate,
-                sdpMid: event.candidate.sdpMid,
-                sdpMLineIndex: event.candidate.sdpMLineIndex,
-              },
-            });
+        const syncStreamToState = () => {
+          if (visionAnalyzerRef.current && stream.getVideoTracks().length > 0) {
+            visionAnalyzerRef.current.registerCamera(fromId, stream);
           }
+          setSlots(prev =>
+            prev.map(slot => (slot.id === fromId ? { ...slot, stream } : slot))
+          );
         };
 
-        pc.ontrack = event => {
-          if (event.streams && event.streams[0]) {
-            const stream = event.streams[0];
-            streamsRef.current.set(fromId, stream);
+        // When track un-mutes (RTP packets actively flowing from camera), update React state
+        event.track.onunmute = () => {
+          console.log(`[WebRTC CAM ${fromId}] Media flowing (unmuted):`, event.track.kind);
+          syncStreamToState();
+        };
 
-            // Audio meter setup
-            let meter = audioMetersRef.current.get(fromId);
-            if (!meter) {
-              meter = new AudioMeter(level => {
-                setSlots(prev =>
-                  prev.map(slot => (slot.id === fromId ? { ...slot, audioLevel: level } : slot))
-                );
-              });
-              audioMetersRef.current.set(fromId, meter);
-            }
-            meter.attachStream(stream);
-
-            // Apply audio routing
-            updateAudioRouting(liveCameraId);
-
-            // Update slot stream
+        // Audio meter setup
+        let meter = audioMetersRef.current.get(fromId);
+        if (!meter) {
+          meter = new AudioMeter(level => {
             setSlots(prev =>
-              prev.map(slot => (slot.id === fromId ? { ...slot, stream } : slot))
+              prev.map(slot => (slot.id === fromId ? { ...slot, audioLevel: level } : slot))
             );
-          }
-        };
+          });
+          audioMetersRef.current.set(fromId, meter);
+        }
+        meter.attachStream(stream);
 
-        await pc.setRemoteDescription(
-          new RTCSessionDescription({
-            type: sdpType as RTCSdpType,
-            sdp,
-          })
-        );
+        // Apply audio routing
+        updateAudioRoutingRef.current(liveCameraIdRef.current);
 
-        const answer = await pc.createAnswer({
-          offerToReceiveAudio: true,
-          offerToReceiveVideo: true,
-        });
+        // Update React state
+        syncStreamToState();
+      };
 
-        await pc.setLocalDescription(answer);
+      // Set Remote Description (Offer)
+      await pc.setRemoteDescription(
+        new RTCSessionDescription({
+          type: sdpType as RTCSdpType,
+          sdp,
+        })
+      );
+      remoteDescSetRef.current.set(fromId, true);
 
-        sendMessage({
-          type: 'WEBRTC_ANSWER',
-          payload: {
-            fromId: 'host',
-            targetCameraId: fromId,
-            sdp: answer.sdp,
-            sdpType: answer.type,
-          },
-        });
-      } catch (err) {
-        console.error('Error handling WebRTC offer for', fromId, err);
+      // Drain queued ICE candidates
+      const queued = pendingCandidatesRef.current.get(fromId) || [];
+      for (const cand of queued) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(cand));
+        } catch (e) {
+          console.warn('Error adding queued candidate:', e);
+        }
       }
-    },
-    [sendMessage, liveCameraId, updateAudioRouting]
-  );
+      pendingCandidatesRef.current.delete(fromId);
+
+      // Create Answer
+      const answer = await pc.createAnswer();
+
+      // Pass the untouched answer directly into setLocalDescription
+      await pc.setLocalDescription(answer);
+
+      // Sanitize SDP candidate IPs for local network connection on Android
+      let sanitizedSdp = answer.sdp || '';
+      const primaryIp =
+        hostIpsRef.current[0] ||
+        (typeof window !== 'undefined' && window.location.hostname !== 'localhost'
+          ? window.location.hostname
+          : '192.168.29.8');
+
+      if (primaryIp) {
+        sanitizedSdp = sanitizedSdp.replace(/[\w-]+\.local/g, primaryIp);
+      }
+
+      sendMessageRef.current({
+        type: 'WEBRTC_ANSWER',
+        payload: {
+          fromId: 'host',
+          targetCameraId: fromId,
+          sdp: sanitizedSdp,
+          sdpType: answer.type,
+        },
+      });
+      console.log(`[WebRTC CAM ${fromId}] Answer sent back to camera successfully`);
+    } catch (err) {
+      console.error('Error handling WebRTC offer for', fromId, err);
+    }
+  }, []);
+  const handleRemoteOfferRef = useRef(handleRemoteOffer);
+  handleRemoteOfferRef.current = handleRemoteOffer;
 
   // Handle incoming remote ICE Candidate
   const handleRemoteCandidate = useCallback(
     async (fromId: string, candidate: string, sdpMid?: string, sdpMLineIndex?: number) => {
+      if (!candidate || !candidate.trim()) return;
+
       const pc = peerConnectionsRef.current.get(fromId);
-      if (pc) {
+      const isRemoteSet = remoteDescSetRef.current.get(fromId);
+
+      if (pc && isRemoteSet) {
         try {
           await pc.addIceCandidate(
             new RTCIceCandidate({
@@ -163,21 +340,27 @@ export function useStudioDirector() {
         } catch (err) {
           console.error('Error adding ICE candidate for', fromId, err);
         }
+      } else {
+        const queue = pendingCandidatesRef.current.get(fromId) || [];
+        queue.push({ candidate, sdpMid, sdpMLineIndex });
+        pendingCandidatesRef.current.set(fromId, queue);
       }
     },
     []
   );
+  const handleRemoteCandidateRef = useRef(handleRemoteCandidate);
+  handleRemoteCandidateRef.current = handleRemoteCandidate;
 
   // Sync Camera List from Server
   const applyCameraList = useCallback((cameras: CameraPeerSummary[]) => {
     setSlots(prev => {
       return prev.map(slot => {
-        // If this slot is running a virtual camera, keep it
         if (slot.isVirtual) return slot;
 
         const peer = cameras.find(c => c.slot === slot.slot);
         if (peer) {
-          const stream = streamsRef.current.get(peer.id) || null;
+          // Keep existing slot.stream if active, else lookup from streamsRef
+          const existingStream = slot.stream || streamsRef.current.get(peer.id) || null;
           return {
             ...slot,
             id: peer.id,
@@ -186,7 +369,7 @@ export function useStudioDirector() {
             isAudioMuted: peer.isAudioMuted,
             profile: peer.profile,
             isConnected: true,
-            stream,
+            stream: existingStream,
             resolution: peer.profile === 'PROGRAM' ? '1280x720' : '640x360',
             fps: peer.profile === 'PROGRAM' ? 30 : 20,
           };
@@ -208,50 +391,82 @@ export function useStudioDirector() {
       });
     });
   }, []);
+  const applyCameraListRef = useRef(applyCameraList);
+  applyCameraListRef.current = applyCameraList;
 
-  // Connect WebSocket to Server
+  // Pre-fetch studio info once on initial mount
   useEffect(() => {
-    let active = true;
-    let ws: WebSocket;
+    fetch('/api/studio-info')
+      .then(res => res.json())
+      .then(data => {
+        if (data.otp) setOtp(data.otp);
+        if (data.hostIps && data.hostIps.length > 0) {
+          setHostIps(data.hostIps);
+          hostIpsRef.current = data.hostIps;
+        }
+        if (data.mainPort) setMainPort(data.mainPort);
+        if (data.auxPort) setAuxPort(data.auxPort);
+        if (data.cameras) applyCameraListRef.current(data.cameras);
+      })
+      .catch(err => console.warn('Could not pre-fetch studio info:', err));
+  }, []);
+
+  // Connect WebSocket to Server (Runs ONCE on mount with stable lifecycle)
+  useEffect(() => {
+    let isMounted = true;
+    let retryTimer: NodeJS.Timeout | null = null;
+    let ws: WebSocket | null = null;
 
     const connectWs = () => {
+      if (!isMounted) return;
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}?role=director`;
+      const wsUrl = `${protocol}//${window.location.host}/ws?role=director`;
 
       ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (!active) return;
+        if (!isMounted) {
+          ws?.close();
+          return;
+        }
         setIsWsConnected(true);
       };
 
       ws.onmessage = event => {
-        if (!active) return;
+        if (!isMounted) return;
         try {
           const msg: SignalMessage = JSON.parse(event.data);
           switch (msg.type) {
             case 'DIRECTOR_SYNC': {
-              const { otp, liveCameraId, cameras, hostIps, mainPort, auxPort } = msg.payload;
-              setOtp(otp || '------');
-              setLiveCameraId(liveCameraId);
-              setHostIps(hostIps || []);
-              if (mainPort) setMainPort(mainPort);
-              if (auxPort) setAuxPort(auxPort);
-              applyCameraList(cameras || []);
+              const { otp, liveCameraId: syncLiveId, cameras, hostIps: syncIps, mainPort: mPort, auxPort: aPort } = msg.payload;
+              if (otp) setOtp(otp);
+              if (syncLiveId !== undefined) {
+                setLiveCameraId(syncLiveId);
+                liveCameraIdRef.current = syncLiveId;
+              }
+              if (syncIps && syncIps.length > 0) {
+                setHostIps(syncIps);
+                hostIpsRef.current = syncIps;
+              }
+              if (mPort) setMainPort(mPort);
+              if (aPort) setAuxPort(aPort);
+              applyCameraListRef.current(cameras || []);
               break;
             }
 
             case 'CAMERA_LIST_UPDATE': {
               const { cameras } = msg.payload;
-              applyCameraList(cameras || []);
+              applyCameraListRef.current(cameras || []);
               break;
             }
 
             case 'TALLY_STATE': {
               const { liveCameraId: newLiveId } = msg.payload;
               setLiveCameraId(newLiveId);
-              updateAudioRouting(newLiveId);
+              liveCameraIdRef.current = newLiveId;
+              updateAudioRoutingRef.current(newLiveId);
               setSlots(prev =>
                 prev.map(slot => ({
                   ...slot,
@@ -267,13 +482,13 @@ export function useStudioDirector() {
 
             case 'WEBRTC_OFFER': {
               const { fromId, sdp, sdpType } = msg.payload;
-              handleRemoteOffer(fromId, sdp, sdpType);
+              handleRemoteOfferRef.current(fromId, sdp, sdpType);
               break;
             }
 
             case 'ICE_CANDIDATE': {
               const { fromId, candidate, sdpMid, sdpMLineIndex } = msg.payload;
-              handleRemoteCandidate(fromId, candidate, sdpMid, sdpMLineIndex);
+              handleRemoteCandidateRef.current(fromId, candidate, sdpMid, sdpMLineIndex);
               break;
             }
 
@@ -290,6 +505,41 @@ export function useStudioDirector() {
                 audioMetersRef.current.delete(cameraId);
               }
               streamsRef.current.delete(cameraId);
+              remoteDescSetRef.current.delete(cameraId);
+              pendingCandidatesRef.current.delete(cameraId);
+              if (visionAnalyzerRef.current) {
+                visionAnalyzerRef.current.unregisterCamera(cameraId);
+              }
+
+              setLiveCameraId(prev => (prev === cameraId ? null : prev));
+              if (liveCameraIdRef.current === cameraId) {
+                liveCameraIdRef.current = null;
+              }
+              if (previewCameraIdRef.current === cameraId) {
+                previewCameraIdRef.current = null;
+                setPreviewCameraId(null);
+              }
+
+              setSlots(prev =>
+                prev.map(slot =>
+                  slot.id === cameraId
+                    ? {
+                        slot: slot.slot,
+                        id: null,
+                        name: `CAM ${slot.slot}`,
+                        isLive: false,
+                        isPreview: false,
+                        isAudioMuted: true,
+                        profile: 'PREVIEW',
+                        isConnected: false,
+                        stream: null,
+                        audioLevel: 0,
+                        resolution: '640x360',
+                        fps: 20,
+                      }
+                    : slot
+                )
+              );
               break;
             }
 
@@ -302,48 +552,67 @@ export function useStudioDirector() {
       };
 
       ws.onclose = () => {
-        if (!active) return;
+        if (!isMounted) return;
         setIsWsConnected(false);
-        // Retry connection after 2 seconds
-        setTimeout(connectWs, 2000);
+        if (!retryTimer) {
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            connectWs();
+          }, 2500);
+        }
       };
 
       ws.onerror = () => {
-        ws.close();
+        if (ws?.readyState === WebSocket.OPEN) {
+          ws.close();
+        }
       };
     };
 
     connectWs();
 
     return () => {
-      active = false;
+      isMounted = false;
+      if (retryTimer) clearTimeout(retryTimer);
       if (wsRef.current) {
-        wsRef.current.close();
+        const socket = wsRef.current;
+        wsRef.current = null;
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.close();
+        } else if (socket.readyState === WebSocket.CONNECTING) {
+          socket.onopen = () => socket.close();
+        }
       }
-      peerConnectionsRef.current.forEach(pc => pc.close());
-      peerConnectionsRef.current.clear();
-      audioMetersRef.current.forEach(m => m.destroy());
-      audioMetersRef.current.clear();
-      virtualCleanupsRef.current.forEach(stop => stop());
-      virtualCleanupsRef.current.clear();
     };
-  }, [applyCameraList, handleRemoteOffer, handleRemoteCandidate, updateAudioRouting]);
+  }, []);
 
   // Actions
   const takeLive = useCallback(
     (cameraId: string | null) => {
-      // If toggling same camera, switch to standby (null)
-      const targetId = liveCameraId === cameraId ? null : cameraId;
-      setLiveCameraId(targetId);
-      updateAudioRouting(targetId);
+      const currentLive = liveCameraIdRef.current;
+      const targetId = currentLive === cameraId ? null : cameraId;
 
-      // Update local slots state immediately for zero-latency UI
+      setLiveCameraId(targetId);
+      liveCameraIdRef.current = targetId;
+      lastAutoSwitchTimeRef.current = Date.now();
+      updateAudioRoutingRef.current(targetId);
+
+      // If we took preview live, move previous live to preview (flip-flop)
+      if (previewCameraIdRef.current === targetId) {
+        const nextPreview = currentLive;
+        setPreviewCameraId(nextPreview);
+        previewCameraIdRef.current = nextPreview;
+      }
+
+      // Instant UI update for zero latency
       setSlots(prev =>
         prev.map(slot => {
           const isNowLive = slot.id === targetId;
+          const isNowPreview = slot.id === (previewCameraIdRef.current);
           return {
             ...slot,
             isLive: isNowLive,
+            isPreview: isNowPreview,
             isAudioMuted: !isNowLive,
             profile: isNowLive ? 'PROGRAM' : 'PREVIEW',
             resolution: isNowLive ? '1280x720' : '640x360',
@@ -352,90 +621,253 @@ export function useStudioDirector() {
         })
       );
 
-      sendMessage({
+      sendMessageRef.current({
         type: 'DIRECTOR_SWITCH_LIVE',
         payload: { cameraId: targetId },
       });
     },
-    [liveCameraId, sendMessage, updateAudioRouting]
-  );
-
-  const renameCamera = useCallback(
-    (cameraId: string, newName: string) => {
-      setSlots(prev =>
-        prev.map(slot => (slot.id === cameraId ? { ...slot, name: newName } : slot))
-      );
-      sendMessage({
-        type: 'DIRECTOR_RENAME',
-        payload: { cameraId, newName },
-      });
-    },
-    [sendMessage]
-  );
-
-  const kickCamera = useCallback(
-    (cameraId: string) => {
-      sendMessage({
-        type: 'DIRECTOR_KICK',
-        payload: { cameraId },
-      });
-    },
-    [sendMessage]
-  );
-
-  const regenerateOtp = useCallback(() => {
-    sendMessage({
-      type: 'DIRECTOR_NEW_OTP',
-      payload: {},
-    });
-  }, [sendMessage]);
-
-  // Virtual Camera management
-  const addVirtualCamera = useCallback(
-    (slotNumber: number) => {
-      const existing = virtualCleanupsRef.current.get(slotNumber);
-      if (existing) existing();
-
-      const virtualId = `virtual-${slotNumber}-${Date.now()}`;
-      const virtualName = `Virtual Cam ${slotNumber}`;
-      const { stream, stop } = createVirtualCameraStream(slotNumber, virtualName);
-
-      virtualCleanupsRef.current.set(slotNumber, stop);
-      streamsRef.current.set(virtualId, stream);
-
-      // Attach audio meter
-      const meter = new AudioMeter(level => {
-        setSlots(prev =>
-          prev.map(s => (s.slot === slotNumber ? { ...s, audioLevel: level } : s))
-        );
-      });
-      meter.attachStream(stream);
-      audioMetersRef.current.set(virtualId, meter);
-
-      setSlots(prev =>
-        prev.map(slot =>
-          slot.slot === slotNumber
-            ? {
-                ...slot,
-                id: virtualId,
-                name: virtualName,
-                isLive: false,
-                isAudioMuted: true,
-                profile: 'PREVIEW',
-                isConnected: true,
-                isVirtual: true,
-                stream,
-                resolution: '640x360',
-                fps: 30,
-              }
-            : slot
-        )
-      );
-    },
     []
   );
 
+  // AI Auto-Director based on Motion & Vision Quality Scoring
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const config = autoDirectorConfigRef.current;
+      if (!config.enabled) return;
+
+      const now = Date.now();
+      const currentShotDuration = (now - lastAutoSwitchTimeRef.current) / 1000;
+      if (currentShotDuration < config.minShotDurationSeconds) return;
+
+      const currentLive = liveCameraIdRef.current;
+      const currentSlots = slotsRef.current;
+
+      // Filter connected slots with valid streams and vision scores
+      const activeCandidates = currentSlots.filter(
+        s => s.isConnected && s.id && s.visionScore && s.stream
+      );
+
+      if (activeCandidates.length <= 1) return;
+
+      const currentLiveSlot = activeCandidates.find(s => s.id === currentLive);
+      const currentLiveScore = currentLiveSlot?.visionScore?.combinedScore || 0;
+
+      // Score candidates according to user priorities
+      const candidatesWithCustomScore = activeCandidates
+        .filter(s => s.id !== currentLive)
+        .map(s => {
+          let score = s.visionScore!.combinedScore;
+          if (config.prioritizeMotion && !config.prioritizeClarity) {
+            score = s.visionScore!.motionScore;
+          } else if (config.prioritizeClarity && !config.prioritizeMotion) {
+            score = s.visionScore!.clarityScore;
+          }
+          return { slot: s, score };
+        })
+        .sort((a, b) => b.score - a.score);
+
+      const best = candidatesWithCustomScore[0];
+      if (!best || !best.slot.id || !best.slot.visionScore) return;
+
+      // Dynamic threshold: higher sensitivity means smaller score gap needed to switch
+      const threshold = Math.max(8, Math.round((100 - config.sensitivity) * 0.25));
+
+      if (best.score > currentLiveScore + threshold || (currentLiveScore < 15 && best.score > 25)) {
+        console.log(
+          `[AI Auto-Director] Cutting to ${best.slot.name} (Score: ${best.score}% vs Current: ${currentLiveScore}%)`
+        );
+        takeLive(best.slot.id);
+        lastAutoSwitchTimeRef.current = now;
+        setAutoDirectorLog(
+          `AI Director: Switched to ${best.slot.name} (Motion ${best.slot.visionScore.motionScore}%, Clarity ${best.slot.visionScore.clarityScore}%)`
+        );
+        setTimeout(() => setAutoDirectorLog(null), 4000);
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [takeLive]);
+
+  const takePreview = useCallback((cameraId: string | null) => {
+    const nextPreview = previewCameraIdRef.current === cameraId ? null : cameraId;
+    setPreviewCameraId(nextPreview);
+    previewCameraIdRef.current = nextPreview;
+    setSlots(prev =>
+      prev.map(slot => ({
+        ...slot,
+        isPreview: slot.id === nextPreview,
+      }))
+    );
+  }, []);
+
+  const executeCut = useCallback(() => {
+    const currentLive = liveCameraIdRef.current;
+    const currentPvw = previewCameraIdRef.current;
+
+    if (currentPvw) {
+      takeLive(currentPvw);
+      if (currentLive) {
+        setPreviewCameraId(currentLive);
+        previewCameraIdRef.current = currentLive;
+      }
+    } else {
+      setSlots(prev => {
+        const nextCam = prev.find(s => s.isConnected && s.id && s.id !== currentLive);
+        if (nextCam && nextCam.id) {
+          takeLive(nextCam.id);
+        }
+        return prev;
+      });
+    }
+  }, [takeLive]);
+
+  const executeAutoTake = useCallback(
+    (durationMs = 500) => {
+      if (isTransitioning) return;
+      setIsTransitioning(true);
+      const start = performance.now();
+
+      const animate = (now: number) => {
+        const elapsed = now - start;
+        const progress = Math.min(1, elapsed / durationMs);
+        setTbarPosition(Math.round(progress * 100));
+
+        if (progress < 1) {
+          requestAnimationFrame(animate);
+        } else {
+          executeCut();
+          setTbarPosition(0);
+          setIsTransitioning(false);
+        }
+      };
+      requestAnimationFrame(animate);
+    },
+    [executeCut, isTransitioning]
+  );
+
+  const renameCamera = useCallback((cameraId: string, newName: string) => {
+    setSlots(prev =>
+      prev.map(slot => (slot.id === cameraId ? { ...slot, name: newName } : slot))
+    );
+    sendMessageRef.current({
+      type: 'DIRECTOR_RENAME',
+      payload: { cameraId, newName },
+    });
+  }, []);
+
+  const kickCamera = useCallback((cameraId: string) => {
+    // 1. Send kick command to server
+    sendMessageRef.current({
+      type: 'DIRECTOR_KICK',
+      payload: { cameraId },
+    });
+
+    // 2. Proactively clean up WebRTC peer connection and streams locally
+    const pc = peerConnectionsRef.current.get(cameraId);
+    if (pc) {
+      pc.close();
+      peerConnectionsRef.current.delete(cameraId);
+    }
+    const meter = audioMetersRef.current.get(cameraId);
+    if (meter) {
+      meter.destroy();
+      audioMetersRef.current.delete(cameraId);
+    }
+    streamsRef.current.delete(cameraId);
+    remoteDescSetRef.current.delete(cameraId);
+    pendingCandidatesRef.current.delete(cameraId);
+    if (visionAnalyzerRef.current) {
+      visionAnalyzerRef.current.unregisterCamera(cameraId);
+    }
+
+    // 3. Immediately reset slot and live/preview state
+    setLiveCameraId(prev => (prev === cameraId ? null : prev));
+    if (liveCameraIdRef.current === cameraId) {
+      liveCameraIdRef.current = null;
+    }
+    if (previewCameraIdRef.current === cameraId) {
+      previewCameraIdRef.current = null;
+      setPreviewCameraId(null);
+    }
+
+    setSlots(prev =>
+      prev.map(slot =>
+        slot.id === cameraId
+          ? {
+              slot: slot.slot,
+              id: null,
+              name: `CAM ${slot.slot}`,
+              isLive: false,
+              isPreview: false,
+              isAudioMuted: true,
+              profile: 'PREVIEW',
+              isConnected: false,
+              stream: null,
+              audioLevel: 0,
+              resolution: '640x360',
+              fps: 20,
+            }
+          : slot
+      )
+    );
+  }, []);
+
+  const regenerateOtp = useCallback(() => {
+    sendMessageRef.current({
+      type: 'DIRECTOR_NEW_OTP',
+      payload: {},
+    });
+  }, []);
+
+  // Virtual Camera management
+  const addVirtualCamera = useCallback((slotNumber: number) => {
+    const existing = virtualCleanupsRef.current.get(slotNumber);
+    if (existing) existing();
+
+    const virtualId = `virtual-${slotNumber}-${Date.now()}`;
+    const virtualName = `Virtual Cam ${slotNumber}`;
+    const { stream, stop } = createVirtualCameraStream(slotNumber, virtualName);
+
+    virtualCleanupsRef.current.set(slotNumber, stop);
+    streamsRef.current.set(virtualId, stream);
+    if (visionAnalyzerRef.current) {
+      visionAnalyzerRef.current.registerCamera(virtualId, stream);
+    }
+
+    const meter = new AudioMeter(level => {
+      setSlots(prev =>
+        prev.map(s => (s.slot === slotNumber ? { ...s, audioLevel: level } : s))
+      );
+    });
+    meter.attachStream(stream);
+    audioMetersRef.current.set(virtualId, meter);
+
+    setSlots(prev =>
+      prev.map(slot =>
+        slot.slot === slotNumber
+          ? {
+              ...slot,
+              id: virtualId,
+              name: virtualName,
+              isLive: false,
+              isAudioMuted: true,
+              profile: 'PREVIEW',
+              isConnected: true,
+              isVirtual: true,
+              stream,
+              resolution: '640x360',
+              fps: 30,
+            }
+          : slot
+      )
+    );
+  }, []);
+
   const removeVirtualCamera = useCallback((slotNumber: number) => {
+    const targetSlot = slotsRef.current.find(s => s.slot === slotNumber);
+    if (targetSlot && targetSlot.id && visionAnalyzerRef.current) {
+      visionAnalyzerRef.current.unregisterCamera(targetSlot.id);
+    }
     const stop = virtualCleanupsRef.current.get(slotNumber);
     if (stop) {
       stop();
@@ -465,14 +897,20 @@ export function useStudioDirector() {
 
   // Program Recording
   const startRecording = useCallback((programStream: MediaStream | null) => {
-    if (!programStream) return;
+    if (!programStream || programStream.getTracks().length === 0) return;
     try {
       recordedChunksRef.current = [];
-      const recorder = new MediaRecorder(programStream, {
-        mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-          ? 'video/webm;codecs=vp9,opus'
-          : 'video/webm',
-      });
+      let options: MediaRecorderOptions = {};
+      if (typeof MediaRecorder.isTypeSupported === 'function') {
+        if (MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')) {
+          options = { mimeType: 'video/webm;codecs=vp8,opus' };
+        } else if (MediaRecorder.isTypeSupported('video/webm')) {
+          options = { mimeType: 'video/webm' };
+        } else if (MediaRecorder.isTypeSupported('video/mp4')) {
+          options = { mimeType: 'video/mp4' };
+        }
+      }
+      const recorder = new MediaRecorder(programStream, options);
 
       recorder.ondataavailable = e => {
         if (e.data && e.data.size > 0) {
@@ -543,6 +981,7 @@ export function useStudioDirector() {
   return {
     slots,
     liveCameraId,
+    previewCameraId,
     otp,
     hostIps,
     mainPort,
@@ -552,7 +991,16 @@ export function useStudioDirector() {
     setMasterVolume,
     isRecording,
     recordDuration,
+    uptimeSeconds,
+    transitionType,
+    setTransitionType,
+    tbarPosition,
+    setTbarPosition,
+    isTransitioning,
     takeLive,
+    takePreview,
+    executeCut,
+    executeAutoTake,
     renameCamera,
     kickCamera,
     regenerateOtp,
@@ -561,5 +1009,14 @@ export function useStudioDirector() {
     startRecording,
     stopRecording,
     takeSnapshot,
+    multiCamLayout,
+    setMultiCamLayout,
+    pipPosition,
+    setPipPosition,
+    videoFx,
+    setVideoFx,
+    autoDirectorConfig,
+    setAutoDirectorConfig,
+    autoDirectorLog,
   };
 }

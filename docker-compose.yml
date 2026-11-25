@@ -1,0 +1,17 @@
+services:
+  camstudio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cam-studio-web
+    image: cam-studio-web:latest
+    restart: unless-stopped
+    ports:
+      - "3000:3000"   # Web Director Interface & Main WebSocket Signaling
+      - "8080:8080"   # Dedicated Auxiliary Flutter Companion App WebSocket Signaling
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - AUX_PORT=8080
+      # Optional: specify your machine's LAN IP if running behind Docker bridge
+      # - PUBLIC_IP=192.168.29.8

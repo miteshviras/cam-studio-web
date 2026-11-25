@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { copyToClipboard } from '@/lib/clipboard';
 import {
   Video,
   Radio,
@@ -14,6 +15,9 @@ import {
   Maximize2,
   Minimize2,
   Tv2,
+  Camera,
+  Activity,
+  Sliders,
 } from 'lucide-react';
 
 interface StudioHeaderProps {
@@ -28,9 +32,14 @@ interface StudioHeaderProps {
   maxSlots: number;
   isRecording: boolean;
   recordDuration: number;
+  uptimeSeconds?: number;
+  uiMode?: 'easy' | 'pro';
+  onToggleUiMode?: () => void;
+  onSelectUiMode?: (mode: 'easy' | 'pro') => void;
   onRegenerateOtp: () => void;
   onOpenMobileModal: () => void;
   onToggleRecord: () => void;
+  onTakeSnapshot?: () => void;
   onToggleSimulator: () => void;
   isSimulatorActive: boolean;
 }
@@ -47,9 +56,14 @@ export function StudioHeader({
   maxSlots,
   isRecording,
   recordDuration,
+  uptimeSeconds = 0,
+  uiMode = 'easy',
+  onToggleUiMode,
+  onSelectUiMode,
   onRegenerateOtp,
   onOpenMobileModal,
   onToggleRecord,
+  onTakeSnapshot,
   onToggleSimulator,
   isSimulatorActive,
 }: StudioHeaderProps) {
@@ -60,14 +74,14 @@ export function StudioHeader({
   const primaryIp = hostIps[0] || '127.0.0.1';
   const connectionAddress = `${primaryIp}:${mainPort}`;
 
-  const copyIp = () => {
-    navigator.clipboard.writeText(connectionAddress);
+  const copyIp = async () => {
+    await copyToClipboard(connectionAddress);
     setCopiedIp(true);
     setTimeout(() => setCopiedIp(false), 2000);
   };
 
-  const copyOtp = () => {
-    navigator.clipboard.writeText(otp);
+  const copyOtp = async () => {
+    await copyToClipboard(otp);
     setCopiedOtp(true);
     setTimeout(() => setCopiedOtp(false), 2000);
   };
@@ -82,158 +96,226 @@ export function StudioHeader({
     }
   };
 
-  const formatDuration = (seconds: number) => {
+  const formatUptime = (seconds: number) => {
+    const hrs = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    const secs = seconds % 60;
+    return `${hrs.toString().padStart(2, '0')}:${mins
+      .toString()
+      .padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const formatRecordDuration = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
   return (
-    <header className="bg-zinc-950 border-b border-zinc-800/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-white select-none">
-      {/* Studio Brand & Broadcast Status */}
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center shadow-lg shadow-red-900/40">
+    <header className="bg-[#0f1117] border-b border-[#1d212d] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[#e2e4ea] select-none shadow-md z-30">
+      {/* Left: Studio Branding, On-Air Tally & Pairing PIN */}
+      <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-red-600/90 flex items-center justify-center shadow-lg shadow-red-950/60 ring-1 ring-red-500/50">
             <Video className="w-4 h-4 text-white" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-sm tracking-wide text-zinc-100 uppercase">
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-sm tracking-tight text-white uppercase font-sans">
                 CamStudio
               </span>
-              <span className="text-[10px] font-semibold tracking-wider px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
-                DIRECTOR HOST
+              <span className="text-[11px] font-mono font-bold text-red-500 uppercase tracking-widest">
+                Director
               </span>
             </div>
-            <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+            <div className="text-[10px] font-mono text-[#8a90a2] flex items-center gap-1.5">
               <span
-                className={`w-2 h-2 rounded-full ${
-                  isWsConnected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isWsConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
                 }`}
               />
-              {isWsConnected ? 'Signaling Active' : 'Connecting to Server...'}
+              {isWsConnected ? 'CORE SIGNALING ACTIVE' : 'CONNECTING...'}
             </div>
           </div>
         </div>
 
-        {/* ON AIR / STANDBY Badge */}
+        {/* Fixed Segmented Mode Switcher: Easy Mode | Pro Mode */}
+        <div className="flex items-center bg-[#13161f] p-0.5 rounded-lg border border-[#262b3a] shadow-inner shrink-0">
+          <button
+            onClick={() => onSelectUiMode ? onSelectUiMode('easy') : (uiMode !== 'easy' && onToggleUiMode?.())}
+            className={`px-3 py-1 rounded text-xs font-mono font-bold transition-all flex items-center gap-1.5 ${
+              uiMode === 'easy'
+                ? 'bg-emerald-500 text-black shadow-[0_0_10px_rgba(16,185,129,0.5)] font-extrabold'
+                : 'text-[#8a90a2] hover:text-white hover:bg-[#1d212d]'
+            }`}
+            title="Easy Mode: Clean Two-Up stage with collapsible drawers"
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${uiMode === 'easy' ? 'bg-black' : 'bg-emerald-400'}`} />
+            <span>Easy</span>
+          </button>
+          <button
+            onClick={() => onSelectUiMode ? onSelectUiMode('pro') : (uiMode !== 'pro' && onToggleUiMode?.())}
+            className={`px-3 py-1 rounded text-xs font-mono font-bold transition-all flex items-center gap-1.5 ${
+              uiMode === 'pro'
+                ? 'bg-red-600 text-white shadow-[0_0_10px_rgba(239,68,68,0.5)] font-extrabold'
+                : 'text-[#8a90a2] hover:text-white hover:bg-[#1d212d]'
+            }`}
+            title="Pro Mode: Full hardware broadcast matrix with T-bar and 4-Ch audio strips"
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${uiMode === 'pro' ? 'bg-white' : 'bg-red-500'}`} />
+            <span>Pro</span>
+          </button>
+        </div>
+
+        {/* Live Tally Plaque */}
         <div
-          className={`px-3 py-1 rounded-md flex items-center gap-2 font-bold text-xs tracking-wider transition-all duration-300 ${
+          className={`flex items-center gap-2 px-3 py-1.5 rounded font-mono text-xs font-bold uppercase tracking-wider transition-all duration-300 ${
             isLive
-              ? 'bg-red-600 text-white shadow-lg shadow-red-600/30 animate-pulse'
-              : 'bg-zinc-900 border border-zinc-700/80 text-zinc-400'
+              ? 'bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.5)] animate-pulse'
+              : 'bg-[#161922] text-[#8a90a2] border border-[#262b3a]'
           }`}
         >
-          <Radio className="w-3.5 h-3.5" />
-          {isLive ? `ON AIR: ${liveCameraName || 'LIVE'}` : 'STANDBY'}
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isLive ? 'bg-white shadow-[0_0_8px_white]' : 'bg-zinc-600'
+            }`}
+          />
+          <span>{isLive ? `ON AIR: ${liveCameraName || 'PGM'}` : 'STANDBY READY'}</span>
         </div>
-      </div>
 
-      {/* Center: 6-Digit OTP Pairing Code & Host IP */}
-      <div className="flex items-center gap-3 bg-zinc-900/90 border border-zinc-800 px-3 py-1.5 rounded-lg shadow-inner">
-        {/* OTP Code */}
-        <div className="flex items-center gap-1.5">
-          <span className="text-[10px] uppercase font-bold text-zinc-400 tracking-wider">
-            OTP:
+        <div className="hidden sm:block h-5 w-px bg-[#262b3a]" />
+
+        {/* Uptime Clock */}
+        <div className="hidden md:flex items-center gap-1.5 font-mono text-xs text-[#8a90a2]">
+          <span className="text-[10px] tracking-widest uppercase">UPTIME</span>
+          <span className="text-white font-semibold tracking-wider">
+            {formatUptime(uptimeSeconds)}
           </span>
-          <div className="flex items-center gap-1">
-            {otp.split('').map((digit, idx) => (
-              <span
-                key={idx}
-                className="w-6 h-7 rounded bg-zinc-950 border border-zinc-700/80 text-zinc-100 font-mono font-bold text-base flex items-center justify-center shadow-sm"
-              >
-                {digit}
-              </span>
-            ))}
-          </div>
+        </div>
+
+        {/* 6-Digit OTP Pairing Code */}
+        <div className="flex items-center gap-2 bg-[#161922] border border-[#262b3a] px-2.5 py-1 rounded text-xs font-mono shadow-inner">
+          <Wifi className="w-3.5 h-3.5 text-amber-400" />
+          <span className="text-[10px] text-[#8a90a2] uppercase tracking-wider">PAIR PIN:</span>
+          <span className="text-white font-bold tracking-widest font-mono">
+            #{otp}
+          </span>
           <button
             onClick={copyOtp}
-            title="Copy 6-digit OTP code"
-            className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors ml-0.5"
+            title="Copy 6-digit PIN"
+            className="p-1 rounded hover:bg-[#262b3a] text-[#8a90a2] hover:text-white transition-colors"
           >
-            {copiedOtp ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedOtp ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
           </button>
           <button
             onClick={onRegenerateOtp}
-            title="Regenerate Pairing OTP"
-            className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
+            title="Generate new PIN"
+            className="p-1 rounded hover:bg-[#262b3a] text-[#8a90a2] hover:text-white transition-colors"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="h-5 w-px bg-zinc-700/60" />
-
-        {/* Host IP & Port */}
-        <div className="flex items-center gap-1.5 text-xs font-mono">
-          <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="text-zinc-300 font-semibold">{connectionAddress}</span>
-          {auxPort && (
-            <span className="text-[10px] text-zinc-500 font-sans">
-              (aux :{auxPort})
-            </span>
-          )}
-          <button
-            onClick={copyIp}
-            title="Copy Host IP Address"
-            className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
-          >
-            {copiedIp ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            <RefreshCw className="w-3 h-3" />
           </button>
         </div>
       </div>
 
-      {/* Right Controls: Connect Mobile, Simulator, Record, Fullscreen */}
-      <div className="flex items-center gap-2">
-        {/* Connected Badge */}
-        <div className="text-xs px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 font-medium flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          {connectedCount}/{maxSlots} Cameras
+      {/* Center: Master Recording Deck */}
+      <div className="flex items-center gap-2.5 bg-[#161922] border border-[#262b3a] px-3 py-1.5 rounded-lg shadow-inner">
+        <div className="flex items-center gap-2 bg-[#1d212d] px-2.5 py-1 rounded">
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isRecording ? 'bg-red-500 animate-ping' : 'bg-zinc-600'
+            }`}
+          />
+          <span className="font-mono text-xs font-bold text-red-500 tracking-wider">
+            {isRecording ? `● REC ${formatRecordDuration(recordDuration)}` : 'REC ARMED'}
+          </span>
         </div>
 
-        {/* Connect Mobile App Modal Trigger */}
-        <button
-          onClick={onOpenMobileModal}
-          className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-emerald-700/20 hover:bg-emerald-700/30 text-emerald-400 border border-emerald-600/40 hover:border-emerald-500 transition-all"
-        >
-          <QrCode className="w-3.5 h-3.5" />
-          Connect Mobile
-        </button>
-
-        {/* Virtual Simulator */}
-        <button
-          onClick={onToggleSimulator}
-          className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border transition-all ${
-            isSimulatorActive
-              ? 'bg-indigo-950/80 text-indigo-300 border-indigo-500/60'
-              : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700/60'
-          }`}
-          title="Toggle Virtual Test Cameras"
-        >
-          <Tv2 className="w-3.5 h-3.5 text-indigo-400" />
-          Simulator
-        </button>
-
-        {/* Record Program */}
         <button
           onClick={onToggleRecord}
-          className={`flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-mono font-bold transition-all shadow-sm ${
             isRecording
-              ? 'bg-red-950 text-red-200 border-red-600 animate-pulse'
-              : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700/60'
+              ? 'bg-red-600 hover:bg-red-500 text-white shadow-[0_0_12px_rgba(239,68,68,0.5)]'
+              : 'bg-[#262b3a] hover:bg-[#32394c] text-white'
           }`}
         >
-          <Disc className={`w-3.5 h-3.5 ${isRecording ? 'text-red-500' : 'text-zinc-400'}`} />
-          {isRecording ? `REC ${formatDuration(recordDuration)}` : 'Record PGM'}
+          <Disc className={`w-3.5 h-3.5 ${isRecording ? 'text-white' : 'text-red-400'}`} />
+          <span>{isRecording ? 'STOP REC' : 'START REC'}</span>
         </button>
 
-        {/* Fullscreen */}
+        {onTakeSnapshot && (
+          <button
+            onClick={onTakeSnapshot}
+            title="Capture Snapshot Image"
+            className="flex items-center gap-1 px-2.5 py-1 bg-[#262b3a] hover:bg-[#32394c] text-white rounded text-xs font-mono transition-all"
+          >
+            <Camera className="w-3.5 h-3.5 text-zinc-300" />
+            <span className="hidden sm:inline">SNAP</span>
+          </button>
+        )}
+
+        <div className="h-4 w-px bg-[#262b3a] hidden sm:block" />
+
+        <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono">
+          <span className="text-[10px] text-[#8a90a2]">BITRATE</span>
+          <span className="text-emerald-400 font-bold">
+            {isLive ? '6,420 kbps' : 'STANDBY'}
+          </span>
+          <span className="text-[10px] text-[#8a90a2]">CBR</span>
+        </div>
+      </div>
+
+      {/* Right: Network IP, Nodes Count, Simulator, Fullscreen */}
+      <div className="flex items-center gap-2.5 font-mono text-xs">
+        {/* Network IP Address */}
+        <div className="hidden lg:flex items-center gap-1.5 text-[#8a90a2] bg-[#161922] border border-[#262b3a] px-2.5 py-1 rounded">
+          <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="text-[11px] text-[#e2e4ea]">LAN: {connectionAddress}</span>
+          <button
+            onClick={copyIp}
+            title="Copy Host IP"
+            className="p-0.5 rounded hover:bg-[#262b3a] text-[#8a90a2] hover:text-white"
+          >
+            {copiedIp ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+          </button>
+        </div>
+
+        {/* Connected Nodes Badge */}
+        <div className="flex items-center gap-1.5 bg-emerald-950/60 text-emerald-400 border border-emerald-800/40 px-2.5 py-1 rounded font-bold">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          <span>{connectedCount} / {maxSlots} NODES</span>
+        </div>
+
+        {/* Mobile QR Modal Button */}
+        <button
+          onClick={onOpenMobileModal}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 transition-all font-mono"
+          title="Connect Phone as Camera"
+        >
+          <QrCode className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Connect Phone</span>
+        </button>
+
+        {/* Virtual Test Feeds Simulator */}
+        <button
+          onClick={onToggleSimulator}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded border transition-all font-mono ${
+            isSimulatorActive
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+              : 'bg-[#161922] hover:bg-[#1d212d] text-[#8a90a2] hover:text-white border-[#262b3a]'
+          }`}
+          title="Toggle SMPTE Virtual Test Cameras"
+        >
+          <Tv2 className="w-3.5 h-3.5 text-amber-400" />
+          <span className="hidden md:inline">Simulator</span>
+        </button>
+
+        {/* Fullscreen Toggle */}
         <button
           onClick={toggleFullscreen}
           title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-          className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-colors"
+          className="p-1.5 rounded bg-[#161922] hover:bg-[#262b3a] border border-[#262b3a] text-[#8a90a2] hover:text-white transition-colors"
         >
-          {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
         </button>
       </div>
     </header>

@@ -1,26 +1,53 @@
 @import "tailwindcss";
 
+@theme {
+  --color-studio-bg: #0b0d13;
+  --color-studio-surface: #0f1117;
+  --color-studio-surface-low: #13161f;
+  --color-studio-surface-card: #161922;
+  --color-studio-surface-high: #1d212d;
+  --color-studio-surface-highest: #262b3a;
+  
+  --color-studio-text: #e2e4ea;
+  --color-studio-muted: #8a90a2;
+  
+  --color-studio-live: #ef4444;
+  --color-studio-live-dark: #450a0a;
+  --color-studio-amber: #f59e0b;
+  --color-studio-amber-dark: #451a03;
+  --color-studio-standby: #10b981;
+  --color-studio-standby-dark: #022c22;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --background: #0b0d13;
+  --foreground: #e2e4ea;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: #0b0d13;
+  color: #e2e4ea;
+  font-family: var(--font-geist-sans), Inter, system-ui, -apple-system, sans-serif;
+  overscroll-behavior: none;
+}
+
+/* Custom Studio Tally Glows */
+.tally-glow-live {
+  box-shadow: 0 0 24px rgba(239, 68, 68, 0.4), inset 0 0 12px rgba(239, 68, 68, 0.15);
+}
+
+.tally-glow-standby {
+  box-shadow: 0 0 20px rgba(16, 185, 129, 0.35), inset 0 0 10px rgba(16, 185, 129, 0.12);
+}
+
+.tally-glow-amber {
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.35);
+}
+
+/* Hide scrollbars for clean hardware studio aesthetic */
+::-webkit-scrollbar {
+  display: none;
+}
+* {
+  scrollbar-width: none;
 }

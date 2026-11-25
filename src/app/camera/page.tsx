@@ -34,6 +34,11 @@ export default function CameraUnitPage() {
     if (typeof window !== 'undefined') {
       const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
       setDeviceName(isMobile ? 'Mobile Phone' : 'Web Cam');
+      const params = new URLSearchParams(window.location.search);
+      const urlOtp = params.get('otp');
+      if (urlOtp && urlOtp.length === 6) {
+        setOtp(urlOtp);
+      }
     }
   }, []);
 
@@ -87,7 +92,7 @@ export default function CameraUnitPage() {
 
     try {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}`);
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
       wsRef.current = ws;
 
       ws.onopen = () => {

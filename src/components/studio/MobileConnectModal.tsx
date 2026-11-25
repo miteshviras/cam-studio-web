@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { copyToClipboard } from '@/lib/clipboard';
 import {
   X,
   Smartphone,
@@ -36,13 +37,15 @@ export function MobileConnectModal({
   if (!isOpen) return null;
 
   const primaryIp = hostIps[0] || '127.0.0.1';
+  const flutterPort = auxPort || 8080;
+  const flutterAddress = `${primaryIp}:${flutterPort}`;
   const mainAddress = `${primaryIp}:${mainPort}`;
-  const webCameraUrl = typeof window !== 'undefined'
-    ? `${window.location.protocol}//${mainAddress}/camera`
-    : `http://${mainAddress}/camera`;
+  const qrConnectUrl = typeof window !== 'undefined'
+    ? `${window.location.protocol}//${mainAddress}/camera?host=${primaryIp}&port=${flutterPort}&otp=${otp}`
+    : `http://${mainAddress}/camera?host=${primaryIp}&port=${flutterPort}&otp=${otp}`;
 
-  const copyText = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
+  const copyText = async (text: string, key: string) => {
+    await copyToClipboard(text);
     if (key === 'otp') {
       setCopiedOtp(true);
       setTimeout(() => setCopiedOtp(false), 2000);
@@ -55,27 +58,27 @@ export function MobileConnectModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
       <div
-        className="relative w-full max-w-xl rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl p-6 text-white max-h-[90vh] overflow-y-auto"
+        className="relative w-full max-w-xl rounded-2xl bg-[#0f1117] border border-[#262b3a] shadow-2xl p-6 text-white max-h-[90vh] overflow-y-auto"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-zinc-800">
+        <div className="flex items-center justify-between pb-4 border-b border-[#262b3a]">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
               <Smartphone className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-zinc-100">
-                Connect Camera Phone (Flutter App)
+              <h2 className="text-base font-bold text-white font-mono uppercase tracking-wide">
+                Connect Camera Phone (Flutter / Web)
               </h2>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-[#8a90a2]">
                 Supports up to 8 camera phones simultaneously over local Wi-Fi / Hotspot
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-zinc-850 text-zinc-400 hover:text-white transition-colors"
+            className="p-1.5 rounded-lg hover:bg-[#1d212d] text-[#8a90a2] hover:text-white transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -84,15 +87,15 @@ export function MobileConnectModal({
         {/* Content Body */}
         <div className="py-5 space-y-6">
           {/* OTP Code Display */}
-          <div className="p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 text-center">
-            <span className="text-[11px] font-bold text-zinc-400 tracking-widest uppercase">
+          <div className="p-4 rounded-xl bg-[#161922] border border-[#262b3a] text-center shadow-inner">
+            <span className="text-[11px] font-bold text-[#8a90a2] tracking-widest uppercase font-mono">
               SESSION PAIRING OTP
             </span>
             <div className="flex items-center justify-center gap-2 my-2.5">
               {otp.split('').map((digit, i) => (
                 <div
                   key={i}
-                  className="w-11 h-14 rounded-lg bg-zinc-950 border border-zinc-700 text-2xl font-mono font-bold flex items-center justify-center text-white shadow-inner"
+                  className="w-11 h-14 rounded-lg bg-[#0b0d13] border border-[#262b3a] text-2xl font-mono font-bold flex items-center justify-center text-white shadow-inner"
                 >
                   {digit}
                 </div>
@@ -101,7 +104,7 @@ export function MobileConnectModal({
             <div className="flex items-center justify-center gap-2">
               <button
                 onClick={() => copyText(otp, 'otp')}
-                className="text-xs font-medium px-3 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1.5 transition-colors"
+                className="text-xs font-medium px-3 py-1 rounded bg-[#1d212d] hover:bg-[#262b3a] text-white flex items-center gap-1.5 transition-colors font-mono"
               >
                 {copiedOtp ? (
                   <>
@@ -123,27 +126,54 @@ export function MobileConnectModal({
             {/* QR Code */}
             <div className="flex flex-col items-center justify-center p-4 rounded-xl bg-white text-black shadow-lg">
               <QRCodeSVG
-                value={webCameraUrl}
+                value={qrConnectUrl}
                 size={160}
                 level="M"
                 includeMargin
               />
-              <span className="text-[11px] font-bold text-zinc-700 mt-2">
-                SCAN TO JOIN FROM BROWSER
+              <span className="text-[11px] font-bold text-zinc-800 mt-2 text-center">
+                SCAN WITH APP OR BROWSER
+              </span>
+              <span className="text-[10px] text-zinc-500 text-center">
+                Auto-fills Host & OTP for 1-Tap Connect
               </span>
             </div>
 
             {/* Manual Connection Details */}
             <div className="space-y-3 text-xs">
               <div>
-                <span className="font-semibold text-zinc-300 block mb-1">
-                  Primary Host Address:
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-semibold text-emerald-400">
+                    Flutter Camera App (Port 8080):
+                  </span>
+                  <span className="text-[10px] text-zinc-400 font-mono">Dedicated Stream</span>
+                </div>
+                <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-900 border border-emerald-500/40 font-mono shadow-sm">
+                  <span className="text-emerald-400 font-bold">{flutterAddress}</span>
+                  <button
+                    onClick={() => copyText(flutterAddress, 'flutter')}
+                    className="p-1 hover:text-white text-zinc-400"
+                    title="Copy Flutter Port Address"
+                  >
+                    {copiedIp === 'flutter' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <span className="font-semibold text-zinc-400 block mb-1">
+                  Web Switcher Host (Port 3000):
                 </span>
                 <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-900 border border-zinc-800 font-mono">
-                  <span className="text-emerald-400">{mainAddress}</span>
+                  <span className="text-zinc-300">{mainAddress}</span>
                   <button
                     onClick={() => copyText(mainAddress, 'main')}
                     className="p-1 hover:text-white text-zinc-400"
+                    title="Copy Web Host Address"
                   >
                     {copiedIp === 'main' ? (
                       <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -153,27 +183,6 @@ export function MobileConnectModal({
                   </button>
                 </div>
               </div>
-
-              {auxPort && (
-                <div>
-                  <span className="font-semibold text-zinc-300 block mb-1">
-                    Flutter Default Port Address:
-                  </span>
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-900 border border-zinc-800 font-mono">
-                    <span className="text-zinc-300">{`${primaryIp}:${auxPort}`}</span>
-                    <button
-                      onClick={() => copyText(`${primaryIp}:${auxPort}`, 'aux')}
-                      className="p-1 hover:text-white text-zinc-400"
-                    >
-                      {copiedIp === 'aux' ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )}
 
               <div className="p-2.5 rounded-lg bg-zinc-900/60 border border-zinc-800 text-zinc-400 space-y-1">
                 <div className="flex items-center gap-1.5 text-zinc-300 font-medium">

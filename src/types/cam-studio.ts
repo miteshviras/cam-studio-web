@@ -1,4 +1,45 @@
 export type StreamProfile = 'PREVIEW' | 'PROGRAM';
+export type TransitionType = 'MIX' | 'DIP' | 'WIPE' | 'STINGER';
+
+export type MultiCamLayout = 'SOLO' | 'PIP' | 'SPLIT' | 'QUAD';
+export type PipPosition = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
+
+export type VideoFilterPreset =
+  | 'none'
+  | 'cinematic'
+  | 'teal-orange'
+  | 'noir'
+  | 'vivid'
+  | 'warm'
+  | 'vintage'
+  | 'cyber';
+
+export interface VideoFxSettings {
+  preset: VideoFilterPreset;
+  brightness: number; // 50 to 150 (default 100)
+  contrast: number; // 50 to 150 (default 100)
+  saturate: number; // 0 to 200 (default 100)
+  blur: number; // 0 to 8 (default 0)
+  showLowerThird: boolean;
+  lowerThirdTitle: string;
+  lowerThirdSubtitle: string;
+  showWatermark: boolean;
+}
+
+export interface VisionScore {
+  motionScore: number; // 0 to 100
+  clarityScore: number; // 0 to 100 (focus/contrast)
+  combinedScore: number; // 0 to 100
+  hasMovement: boolean;
+}
+
+export interface AutoDirectorConfig {
+  enabled: boolean;
+  sensitivity: number; // 10 to 90 (threshold required to switch)
+  minShotDurationSeconds: number; // 3 to 15 seconds
+  prioritizeMotion: boolean;
+  prioritizeClarity: boolean;
+}
 
 export interface CameraPeerSummary {
   id: string;
@@ -37,6 +78,7 @@ export interface CameraSlotData {
   id: string | null;
   name: string;
   isLive: boolean;
+  isPreview?: boolean;
   isAudioMuted: boolean;
   profile: StreamProfile;
   isConnected: boolean;
@@ -45,6 +87,9 @@ export interface CameraSlotData {
   audioLevel?: number; // 0 to 100
   resolution?: string;
   fps?: number;
+  batteryLevel?: number;
+  bitrate?: string;
+  visionScore?: VisionScore;
 }
 
 export interface StudioInfo {
