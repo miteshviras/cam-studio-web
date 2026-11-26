@@ -183,6 +183,7 @@ export default function MultiviewPage() {
       <MobileConnectModal
         isOpen={isMobileModalOpen}
         onClose={() => setIsMobileModalOpen(false)}
+        slots={slots}
         otp={otp}
         hostIps={hostIps}
         mainPort={mainPort}

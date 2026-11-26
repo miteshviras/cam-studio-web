@@ -308,6 +308,7 @@ export default function StudioHomePage() {
       <MobileConnectModal
         isOpen={isMobileModalOpen}
         onClose={() => setIsMobileModalOpen(false)}
+        slots={slots}
         otp={otp}
         hostIps={hostIps}
         mainPort={mainPort}

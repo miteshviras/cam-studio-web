@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useEffectEvent, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { copyToClipboard } from '@/lib/clipboard';
+import { CameraSlotData } from '@/types/cam-studio';
 import {
   X,
+  Loader2,
+  CheckCircle2,
   Smartphone,
   Wifi,
   Copy,
@@ -22,6 +25,7 @@ interface MobileConnectModalProps {
   mainPort: number;
   auxPort: number | null;
   httpsPort?: number | null;
+  slots: CameraSlotData[];
 }
 
 export function MobileConnectModal({
@@ -32,9 +36,29 @@ export function MobileConnectModal({
   mainPort,
   auxPort,
   httpsPort,
+  slots,
 }: MobileConnectModalProps) {
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
   const [copiedOtp, setCopiedOtp] = useState(false);
+
+  // Cameras already connected when the modal opened; only a camera that joins after that closes it.
+  const [known, setKnown] = useState<Set<string> | null>(null);
+  if (isOpen && !known) setKnown(new Set(slots.filter(s => s.isConnected && s.id).map(s => s.id!)));
+  if (!isOpen && known) setKnown(null);
+
+  const newcomer = known
+    ? slots.find(s => s.isConnected && !s.isVirtual && s.id && !known.has(s.id))
+    : undefined;
+  // Ready once video frames are actually flowing (the track unmutes), not just when the track exists.
+  const ready = !!newcomer?.stream?.getVideoTracks().some(t => !t.muted);
+
+  // Parents pass an inline onClose and slots re-render often (audio meters), so keep the timer off its identity.
+  const close = useEffectEvent(onClose);
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(close, 800);
+    return () => clearTimeout(timer);
+  }, [ready]);
 
   if (!isOpen) return null;
 
@@ -88,7 +112,22 @@ export function MobileConnectModal({
           </button>
         </div>
 
-        {/* Content Body */}
+        {/* A camera joined: show its progress instead of the pairing details */}
+        {newcomer ? (
+          <div className="py-16 flex flex-col items-center justify-center gap-3 text-center" role="status">
+            {ready ? (
+              <CheckCircle2 className="w-12 h-12 text-emerald-400" />
+            ) : (
+              <Loader2 className="w-12 h-12 text-emerald-400 animate-spin" />
+            )}
+            <div className="text-sm font-semibold">
+              {ready ? `${newcomer.name} connected` : `${newcomer.name} joined`}
+            </div>
+            <div className="text-xs text-[#8a90a2]">
+              {ready ? 'Closing…' : 'Starting video…'}
+            </div>
+          </div>
+        ) : (
         <div className="py-5 space-y-6">
           {/* OTP Code Display */}
           <div className="p-4 rounded-xl bg-[#161922] border border-[#262b3a] text-center shadow-inner">
@@ -276,6 +315,7 @@ export function MobileConnectModal({
             </p>
           </div>
         </div>
+        )}
 
         {/* Footer */}
         <div className="pt-4 border-t border-zinc-800 flex justify-end">
