@@ -25,7 +25,7 @@ const button =
   'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 disabled:opacity-60 text-blue-300 border border-blue-500/40 text-xs font-mono font-bold';
 const VOICE_SECONDS = 10;
 
-type Status = { kind: 'busy' | 'ok' | 'error'; text: string; pct?: number };
+type Status = { kind: 'busy' | 'ok' | 'error'; text: string; pct?: number; href?: string };
 
 function ProgressBar({ pct }: { pct: number }) {
   return (
@@ -48,6 +48,14 @@ function StatusText({ status }: { status: Status | null }) {
   return (
     <span role="status" className={`text-xs ${color}`}>
       {status.text}
+      {status.href && (
+        <>
+          {' '}
+          <a href={status.href} className="underline text-blue-300 hover:text-blue-200 break-all">
+            {status.href}
+          </a>
+        </>
+      )}
     </span>
   );
 }
@@ -69,6 +77,23 @@ export default function SttSettingsPage() {
     saveSttSettings({ target, dub: s.dub && DUB_ENGINES[s.dub].languages.includes(target) ? s.dub : '' });
 
   const record = () => {
+    // Browsers only allow the mic on localhost or HTTPS. The sample is stored in the stt container,
+    // so recording on the studio's HTTPS port applies to this page too.
+    if (!window.isSecureContext) {
+      const text = 'This browser only allows the microphone on a secure page.';
+      fetch('/api/studio-info')
+        .then(r => r.json())
+        .then(({ httpsPort }) => {
+          const { hostname, pathname } = window.location;
+          setVoice(
+            httpsPort
+              ? { kind: 'error', text: `${text} Record it on the HTTPS page:`, href: `https://${hostname}:${httpsPort}${pathname}` }
+              : { kind: 'error', text: `${text} Open the studio on localhost to record.` }
+          );
+        })
+        .catch(() => setVoice({ kind: 'error', text: `${text} Open the studio on localhost to record.` }));
+      return;
+    }
     setVoice({ kind: 'busy', text: 'Allow the microphone…' });
     recordVoice(VOICE_SECONDS, e => {
       if (e.type === 'saved') setVoice({ kind: 'ok', text: 'Voice sample saved. Load & test to clone it.' });

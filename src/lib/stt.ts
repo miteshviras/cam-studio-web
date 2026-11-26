@@ -213,7 +213,7 @@ const TAP = `registerProcessor('pcm-tap', class extends AudioWorkletProcessor {
 });`;
 
 /** Feeds the stream's audio to `onChunk` in ~256 ms float32 batches at ctx.sampleRate. */
-async function tapAudio(ctx: AudioContext, stream: MediaStream, onChunk: (pcm: Float32Array) => void) {
+async function tapAudio(ctx: AudioContext, stream: MediaStream, onChunk: (pcm: Float32Array<ArrayBuffer>) => void) {
   if (!ctx.audioWorklet) throw new Error('needs localhost or HTTPS');
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })));
   await ctx.resume();
@@ -308,8 +308,8 @@ export function recordVoice(seconds: number, onEvent: (e: SttEvent) => void): ()
   let done = false;
   let mic: MediaStream | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let ws: WebSocket | null = null; // opened only once the mic is granted, so a refusal leaves no dangling socket
   const ctx = new AudioContext({ sampleRate: 16000 });
-  const ws = new WebSocket(socketUrl({ mode: 'voice', rate: String(ctx.sampleRate) }));
   const release = () => {
     clearTimeout(timer);
     mic?.getTracks().forEach(t => t.stop());
@@ -319,23 +319,25 @@ export function recordVoice(seconds: number, onEvent: (e: SttEvent) => void): ()
     if (done) return;
     done = true;
     release();
-    ws.close();
+    ws?.close();
     onEvent(e);
   };
 
-  ws.onmessage = e => finish(JSON.parse(e.data) as SttEvent); // 'saved' or 'error'
-  ws.onclose = () => finish({ type: 'error', message: 'STT service disconnected' });
-
   (async () => {
     try {
+      if (!navigator.mediaDevices) throw new Error('needs localhost or an https:// page');
       mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       if (done) return release();
-      await tapAudio(ctx, mic, pcm => ws.readyState === WebSocket.OPEN && ws.send(pcm.buffer));
+      const sock = new WebSocket(socketUrl({ mode: 'voice', rate: String(ctx.sampleRate) }));
+      ws = sock;
+      sock.onmessage = e => finish(JSON.parse(e.data) as SttEvent); // 'saved' or 'error'
+      sock.onclose = () => finish({ type: 'error', message: 'STT service disconnected' });
+      await tapAudio(ctx, mic, pcm => sock.readyState === WebSocket.OPEN && sock.send(pcm.buffer));
       onEvent({ type: 'status', message: `Recording ${seconds} s… speak naturally` });
       timer = setTimeout(() => {
         release();
-        if (ws.readyState !== WebSocket.OPEN) return finish({ type: 'error', message: 'STT service unreachable' });
-        ws.send('save');
+        if (sock.readyState !== WebSocket.OPEN) return finish({ type: 'error', message: 'STT service unreachable' });
+        sock.send('save');
         onEvent({ type: 'status', message: 'Saving voice sample…' });
       }, seconds * 1000);
     } catch (e) {
@@ -346,6 +348,6 @@ export function recordVoice(seconds: number, onEvent: (e: SttEvent) => void): ()
   return () => {
     done = true;
     release();
-    ws.close();
+    ws?.close();
   };
 }
