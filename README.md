@@ -134,6 +134,14 @@ Access the visual effects suite by clicking **`✨ Visual FX & Auto-Director`**:
 - **Pro Mode**: Full 12-column broadcast switcher deck featuring Master PGM Monitor, tactile T-Bar transition fader, 4-channel audio DSP strips, and 8-channel Crosspoint hardware bus.
 - **Pop-Out Multiview**: Detach the 8-channel camera grid into an independent floating window or open the dedicated `/multiview` tab for dual-monitor or multi-screen control rooms.
 
+### 5. Live Subtitles (Local Speech-to-Text)
+The `stt` container (started by `docker compose up`) transcribes the LIVE camera's audio and shows subtitles on the Program monitor. Nothing leaves your machine. Open **CC** in the header (`/settings/stt`) to turn it on and pick an engine:
+- **Moonshine**: best on old CPUs (ONNX Runtime). 10 languages: en, es, ar, zh, de, ja, ko, tl, uk, vi.
+- **Faster Whisper**: 99+ languages. Use `tiny`/`base` on CPU (int8); set `STT_DEVICE=cuda` with a CUDA-enabled image for float16 on an NVIDIA GPU.
+- **FunASR SenseVoice**: fast Chinese, Cantonese, English, Japanese and Korean.
+
+Only the selected model is loaded into RAM. The first use downloads it into the `stt-models` volume, so use **Load & test model** before going live. When running `npm run dev` natively, start just the sidecar with `docker compose up -d stt`.
+
 ---
 
 ## 🔌 Network & Port Mapping
@@ -143,6 +151,7 @@ Access the visual effects suite by clicking **`✨ Visual FX & Auto-Director`**:
 | **`3000`** | `HTTP / WebSocket` | Director Web Switcher UI, REST API (`/api/studio-info`), Web Camera (`/camera`), Multiview (`/multiview`), and Primary WebSocket signaling. |
 | **`8080`** | `WebSocket` | Dedicated auxiliary WebSocket listener for companion Flutter app auto-connections. |
 | **`5353`** | `UDP (mDNS)` | Local Bonjour discovery (`_camstudio._tcp`). |
+| **`8765`** | `WebSocket` | STT sidecar (localhost only). Browsers reach it through `/stt` on the studio port. |
 
 ---
 

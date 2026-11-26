@@ -19,6 +19,8 @@ const AUX_PORT = parseInt(process.env.AUX_PORT || '8080', 10);
 // opening /camera over the LAN need this HTTPS port. HTTPS_PORT=0 disables it.
 const HTTPS_PORT = parseInt(process.env.HTTPS_PORT ?? '3443', 10) || 0;
 const MAX_CAMERAS = 8;
+// Speech-to-text sidecar (stt/). Browsers reach it through /stt on this server.
+const STT_URL = process.env.STT_URL || 'ws://127.0.0.1:8765';
 
 // HTTPS_CERT + HTTPS_KEY (e.g. from mkcert) give a warning-free cert. Otherwise a self-signed
 // cert for this machine's IPs is cached in CERT_DIR, so each device accepts the warning only once.
@@ -579,13 +581,37 @@ app.prepare().then(() => {
   setupWebSocketServer(mainWss);
   const upgradeHandler = app.getUpgradeHandler();
 
+  // /stt: pipe the browser's audio socket to the STT sidecar (same origin, so it also works over HTTPS)
+  const sttWss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  const proxyStt = (req, socket, head, search) => {
+    sttWss.handleUpgrade(req, socket, head, client => {
+      const upstream = new WebSocket(STT_URL + search);
+      const pending = [];
+      upstream.on('open', () => pending.splice(0).forEach(m => upstream.send(m)));
+      client.on('message', data => (upstream.readyState === WebSocket.OPEN ? upstream.send(data) : pending.push(data)));
+      upstream.on('message', (data, isBinary) => client.send(data, { binary: isBinary }));
+      upstream.on('error', () => {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(JSON.stringify({ type: 'error', message: `STT service unreachable at ${STT_URL}` }));
+        }
+      });
+      upstream.on('close', () => client.close());
+      client.on('close', () => (upstream.readyState === WebSocket.OPEN ? upstream.close() : upstream.terminate()));
+      client.on('error', () => upstream.terminate());
+    });
+  };
+
   const handleUpgrade = async (req, socket, head) => {
     try {
-      const { pathname } = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const { pathname, search } = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       // Pass Next.js internal HMR upgrades to Next.js handler
       if (pathname.startsWith('/_next')) {
         delete req.headers['sec-websocket-extensions'];
         await upgradeHandler(req, socket, head);
+        return;
+      }
+      if (pathname === '/stt') {
+        proxyStt(req, socket, head, search);
         return;
       }
 

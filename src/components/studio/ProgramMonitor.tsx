@@ -9,6 +9,7 @@ import {
   AutoDirectorConfig,
 } from '@/types/cam-studio';
 import { VisualFxControlPanel } from './VisualFxControlPanel';
+import { LiveSubtitles } from './LiveSubtitles';
 import {
   Radio,
   Camera,
@@ -508,6 +509,8 @@ export function ProgramMonitor({
                 </div>
               </div>
             )}
+
+            <LiveSubtitles stream={liveSlot.stream} raised={videoFx?.showLowerThird} />
 
             {/* Live Watermark Bug */}
             {videoFx?.showWatermark && (

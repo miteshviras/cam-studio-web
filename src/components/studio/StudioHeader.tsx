@@ -2,7 +2,9 @@
 
 import React, { useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { copyToClipboard } from '@/lib/clipboard';
+import { useSttSettings } from '@/lib/stt';
 import {
   Radio,
   Wifi,
@@ -18,6 +20,7 @@ import {
   Camera,
   Activity,
   Sliders,
+  Captions,
 } from 'lucide-react';
 
 interface StudioHeaderProps {
@@ -67,6 +70,7 @@ export function StudioHeader({
   onToggleSimulator,
   isSimulatorActive,
 }: StudioHeaderProps) {
+  const stt = useSttSettings();
   const [copiedIp, setCopiedIp] = useState(false);
   const [copiedOtp, setCopiedOtp] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -306,6 +310,20 @@ export function StudioHeader({
           <Tv2 className="w-3.5 h-3.5 text-amber-400" />
           <span className="hidden md:inline">Simulator</span>
         </button>
+
+        {/* Live Subtitles (STT) Settings */}
+        <Link
+          href="/settings/stt"
+          title="Live subtitles (speech-to-text) settings"
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded border transition-all font-mono ${
+            stt.enabled
+              ? 'bg-blue-500/20 text-blue-300 border-blue-500/50'
+              : 'bg-[#161922] hover:bg-[#1d212d] text-[#8a90a2] hover:text-white border-[#262b3a]'
+          }`}
+        >
+          <Captions className="w-3.5 h-3.5 text-blue-400" />
+          <span className="hidden md:inline">CC</span>
+        </Link>
 
         {/* Fullscreen Toggle */}
         <button

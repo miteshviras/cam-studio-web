@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { CameraSlotData, TransitionType } from '@/types/cam-studio';
+import { LiveSubtitles } from './LiveSubtitles';
 import {
   Radio,
   Tv,
@@ -293,6 +294,8 @@ export function EasyProductionStage({
                 </span>
               </div>
             )}
+
+            <LiveSubtitles stream={liveSlot?.stream} />
 
             {/* Top Overlay Badge */}
             <div className="relative z-10 p-2.5 bg-gradient-to-b from-black/80 via-black/30 to-transparent flex items-center justify-between pointer-events-auto">

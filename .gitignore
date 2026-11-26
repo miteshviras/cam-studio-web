@@ -46,3 +46,6 @@ next-env.d.ts
 
 # local HTTPS certs (server.mjs)
 /.certs/
+
+# python (stt sidecar)
+__pycache__/

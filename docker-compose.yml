@@ -20,3 +20,21 @@ services:
       - CERT_DIR=/tmp/camstudio-certs
       # Your machine's LAN IP when running behind the Docker bridge (empty = auto-detect)
       - PUBLIC_IP=${PUBLIC_IP:-}
+      # Live subtitles: the studio proxies browser audio at /stt to this sidecar
+      - STT_URL=ws://stt:8765
+
+  # Speech-to-text for live subtitles (Moonshine / Faster Whisper / FunASR); pick one in Settings -> Subtitles
+  stt:
+    build: ./stt
+    container_name: cam-studio-stt
+    image: cam-studio-stt:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8765:8765" # only for `npm run dev` on the host; the studio container uses the compose network
+    environment:
+      - STT_DEVICE=${STT_DEVICE:-cpu}
+    volumes:
+      - stt-models:/models # downloaded models survive rebuilds
+
+volumes:
+  stt-models:
