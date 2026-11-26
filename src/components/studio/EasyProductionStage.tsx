@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CameraSlotData, TransitionType } from '@/types/cam-studio';
 import { LiveSubtitles } from './LiveSubtitles';
+import { isDubbing, useSttSettings } from '@/lib/stt';
 import {
   Radio,
   Tv,
@@ -94,13 +95,15 @@ export function EasyProductionStage({
     }
   }, [previewSlot?.stream]);
 
-  // Master volume
+  // Master volume (ducked under the translated dub)
+  const stt = useSttSettings();
+  const duck = isDubbing(stt) ? stt.duck : 1;
   useEffect(() => {
     if (pgmVideoRef.current) {
-      pgmVideoRef.current.volume = isMuted ? 0 : masterVolume / 100;
+      pgmVideoRef.current.volume = isMuted ? 0 : (masterVolume / 100) * duck;
       pgmVideoRef.current.muted = isMuted;
     }
-  }, [masterVolume, isMuted]);
+  }, [masterVolume, isMuted, duck]);
 
   const toggleFullscreen = () => {
     if (!pgmContainerRef.current) return;

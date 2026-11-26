@@ -587,8 +587,11 @@ app.prepare().then(() => {
     sttWss.handleUpgrade(req, socket, head, client => {
       const upstream = new WebSocket(STT_URL + search);
       const pending = [];
-      upstream.on('open', () => pending.splice(0).forEach(m => upstream.send(m)));
-      client.on('message', data => (upstream.readyState === WebSocket.OPEN ? upstream.send(data) : pending.push(data)));
+      // Keep the text/binary frame type: the voice upload ends with a text "save" message.
+      upstream.on('open', () => pending.splice(0).forEach(([data, binary]) => upstream.send(data, { binary })));
+      client.on('message', (data, binary) =>
+        upstream.readyState === WebSocket.OPEN ? upstream.send(data, { binary }) : pending.push([data, binary])
+      );
       upstream.on('message', (data, isBinary) => client.send(data, { binary: isBinary }));
       upstream.on('error', () => {
         if (client.readyState === WebSocket.OPEN) {

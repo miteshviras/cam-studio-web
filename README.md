@@ -142,6 +142,11 @@ The `stt` container (started by `docker compose up`) transcribes the LIVE camera
 
 Only the selected model is loaded into RAM. The first use downloads it into the `stt-models` volume, so use **Load & test model** before going live. When running `npm run dev` natively, start just the sidecar with `docker compose up -d stt`.
 
+**Translation and voice dub.** On the same page, pick a **Translate into** language to show the translation under each original line. Then pick a dub engine to speak the translation on the Program monitor in the speaker's cloned voice, with the original audio ducked.
+- Translators: **Argos Translate** works offline and needs a fixed STT language. **OpenRouter** gives better quality and covers more languages, but sends subtitle text to openrouter.ai; set `OPENROUTER_API_KEY` (and optionally `OPENROUTER_MODEL`) in `.env`.
+- Dub engines: **Pocket TTS** runs in real time on an old CPU and speaks en, fr, de, it, es, pt and nl. With no setup it dubs in a stock voice for the language. To clone the recorded voice, accept the terms at huggingface.co/kyutai/pocket-tts and set `HF_TOKEN` in `.env` (the cloning weights are gated). **Chatterbox Multilingual** covers 23 languages, including hi, zh, ja, ko and ar, but needs an NVIDIA GPU (`STT_DEVICE=cuda`) to keep up live.
+- Record a 10 s voice sample on the settings page first. It is stored in the `stt-models` volume. The dub is heard on the monitor only, not in recordings.
+
 ---
 
 ## 🔌 Network & Port Mapping

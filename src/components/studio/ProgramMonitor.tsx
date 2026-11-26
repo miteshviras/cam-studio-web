@@ -10,6 +10,7 @@ import {
 } from '@/types/cam-studio';
 import { VisualFxControlPanel } from './VisualFxControlPanel';
 import { LiveSubtitles } from './LiveSubtitles';
+import { isDubbing, useSttSettings } from '@/lib/stt';
 import {
   Radio,
   Camera,
@@ -229,12 +230,15 @@ export function ProgramMonitor({
     }
   }, [quadSlots]);
 
+  const stt = useSttSettings();
+  const duck = isDubbing(stt) ? stt.duck : 1; // quiet the original under the translated dub
+
   useEffect(() => {
     if (videoRef.current) {
-      videoRef.current.volume = isMuted ? 0 : masterVolume / 100;
+      videoRef.current.volume = isMuted ? 0 : (masterVolume / 100) * duck;
       videoRef.current.muted = isMuted;
     }
-  }, [masterVolume, isMuted]);
+  }, [masterVolume, isMuted, duck]);
 
   const toggleFullscreen = () => {
     if (!containerRef.current) return;

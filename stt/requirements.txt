@@ -1,6 +1,11 @@
 websockets>=13
-numpy
+numpy>=2
+tqdm
 moonshine-voice
 faster-whisper>=1.1
 funasr>=1.2
 modelscope
+# Translation (offline) and cloned-voice dub
+argostranslate>=1.11
+pocket-tts>=4
+chatterbox-tts>=0.1.7

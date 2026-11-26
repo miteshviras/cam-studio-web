@@ -23,7 +23,7 @@ services:
       # Live subtitles: the studio proxies browser audio at /stt to this sidecar
       - STT_URL=ws://stt:8765
 
-  # Speech-to-text for live subtitles (Moonshine / Faster Whisper / FunASR); pick one in Settings -> Subtitles
+  # Live subtitles, translation and cloned-voice dub; pick engines in Settings -> Subtitles
   stt:
     build: ./stt
     container_name: cam-studio-stt
@@ -33,8 +33,14 @@ services:
       - "127.0.0.1:8765:8765" # only for `npm run dev` on the host; the studio container uses the compose network
     environment:
       - STT_DEVICE=${STT_DEVICE:-cpu}
+      # Only needed for the OpenRouter translator (subtitle text is sent to openrouter.ai)
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-google/gemini-2.5-flash}
+      # Optional. Without it Pocket TTS dubs with a stock voice; with it (after accepting the terms at
+      # huggingface.co/kyutai/pocket-tts) it clones the recorded voice. Chatterbox clones without it.
+      - HF_TOKEN=${HF_TOKEN:-}
     volumes:
-      - stt-models:/models # downloaded models survive rebuilds
+      - stt-models:/models # downloaded models and the recorded voice sample survive rebuilds
 
 volumes:
   stt-models:

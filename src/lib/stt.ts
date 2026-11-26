@@ -1,8 +1,11 @@
 import { useSyncExternalStore } from 'react';
 
 // Live subtitles: browser audio -> /stt (server.mjs proxy) -> stt/ sidecar container.
+// Optionally the sidecar also translates each line and speaks it in the speaker's cloned voice.
 
 export type SttEngine = 'moonshine' | 'whisper' | 'funasr';
+export type Translator = 'argos' | 'openrouter';
+export type DubEngine = 'pocket' | 'chatterbox';
 
 export interface SttSettings {
   enabled: boolean;
@@ -10,6 +13,10 @@ export interface SttSettings {
   model: string;
   language: string; // '' = auto-detect (Whisper, FunASR)
   threshold: number; // voice gate RMS level; raise it in noisy rooms
+  target: string; // translate subtitles into this language; '' = off
+  translator: Translator;
+  dub: DubEngine | ''; // speak the translation in the cloned voice; '' = off
+  duck: number; // original audio volume (0-1) on the Program monitor while dubbing
 }
 
 type Option = { value: string; label: string };
@@ -69,12 +76,71 @@ export const STT_ENGINES: Record<
   },
 };
 
+export const TRANSLATORS: Record<Translator, { label: string; blurb: string }> = {
+  argos: {
+    label: 'Argos Translate',
+    blurb: 'Offline on this machine, ~200 MB RAM per language pair. Needs a fixed STT language.',
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    blurb: 'Cloud LLM: best quality and the widest language coverage. Sends subtitle text to openrouter.ai; needs OPENROUTER_API_KEY in .env.',
+  },
+};
+
+export const TARGET_LANGUAGES: Option[] = [
+  { value: 'en', label: 'English' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'fr', label: 'French' },
+  { value: 'de', label: 'German' },
+  { value: 'it', label: 'Italian' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'nl', label: 'Dutch' },
+  { value: 'pl', label: 'Polish' },
+  { value: 'ru', label: 'Russian' },
+  { value: 'sv', label: 'Swedish' },
+  { value: 'el', label: 'Greek' },
+  { value: 'tr', label: 'Turkish' },
+  { value: 'ar', label: 'Arabic' },
+  { value: 'he', label: 'Hebrew' },
+  { value: 'hi', label: 'Hindi' },
+  { value: 'bn', label: 'Bengali' },
+  { value: 'gu', label: 'Gujarati' },
+  { value: 'mr', label: 'Marathi' },
+  { value: 'ta', label: 'Tamil' },
+  { value: 'te', label: 'Telugu' },
+  { value: 'ur', label: 'Urdu' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'id', label: 'Indonesian' },
+  { value: 'ms', label: 'Malay' },
+  { value: 'th', label: 'Thai' },
+  { value: 'vi', label: 'Vietnamese' },
+];
+
+export const DUB_ENGINES: Record<DubEngine, { label: string; blurb: string; languages: string[] }> = {
+  pocket: {
+    label: 'Pocket TTS',
+    blurb: 'Kyutai, 100M params, real-time on an old CPU with 2 cores. European languages only. Uses a stock voice unless HF_TOKEN is set in .env (cloning weights are gated on Hugging Face).',
+    languages: ['en', 'fr', 'de', 'pt', 'it', 'es', 'nl'],
+  },
+  chatterbox: {
+    label: 'Chatterbox Multilingual',
+    blurb: 'Resemble AI, 500M params, 23 languages incl. Hindi, Chinese, Japanese, Korean, Arabic. Needs an NVIDIA GPU (STT_DEVICE=cuda) to keep up live.',
+    languages: ['ar', 'da', 'de', 'el', 'en', 'es', 'fi', 'fr', 'he', 'hi', 'it', 'ja', 'ko', 'ms', 'nl', 'no', 'pl', 'pt', 'ru', 'sv', 'sw', 'tr', 'zh'],
+  },
+};
+
 export const DEFAULT_STT: SttSettings = {
   enabled: false,
   engine: 'moonshine',
   model: 'tiny',
   language: 'en',
   threshold: 0.01,
+  target: '',
+  translator: 'argos',
+  dub: '',
+  duck: 0.15,
 };
 
 // Settings live in this browser's localStorage and sync across tabs (settings page <-> studio).
@@ -116,20 +182,29 @@ export function saveSttSettings(patch: Partial<SttSettings>) {
 
 export const useSttSettings = () => useSyncExternalStore(subscribe, readSettings, () => DEFAULT_STT);
 
+/** True when the original audio should be ducked under the dub. */
+export const isDubbing = (s: SttSettings) => s.enabled && !!s.target && !!s.dub;
+
 export type SttEvent =
   | { type: 'status' | 'error'; message: string }
-  | { type: 'ready' }
-  | { type: 'final'; text: string };
+  | { type: 'progress'; message: string; done: number; total: number } // model download, in bytes
+  | { type: 'ready' | 'saved' }
+  | { type: 'final' | 'translation'; text: string };
+
+const socketUrl = (params: Record<string, string>) =>
+  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/stt?${new URLSearchParams(params)}`;
 
 export function sttSocketUrl(s: SttSettings, rate = 16000) {
-  const params = new URLSearchParams({
+  return socketUrl({
     engine: s.engine,
     model: s.model,
     language: s.language,
     threshold: String(s.threshold),
     rate: String(rate),
+    target: s.target,
+    translator: s.translator,
+    dub: s.target ? s.dub : '',
   });
-  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/stt?${params}`;
 }
 
 // AudioWorklet that forwards raw mono samples to the main thread.
@@ -137,7 +212,33 @@ const TAP = `registerProcessor('pcm-tap', class extends AudioWorkletProcessor {
   process(inputs) { const ch = inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; }
 });`;
 
-/** Streams the stream's audio to the STT sidecar. Returns a stop function. */
+/** Feeds the stream's audio to `onChunk` in ~256 ms float32 batches at ctx.sampleRate. */
+async function tapAudio(ctx: AudioContext, stream: MediaStream, onChunk: (pcm: Float32Array) => void) {
+  if (!ctx.audioWorklet) throw new Error('needs localhost or HTTPS');
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })));
+  await ctx.resume();
+  const tap = new AudioWorkletNode(ctx, 'pcm-tap');
+  let pending: Float32Array[] = [];
+  let n = 0;
+  tap.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+    pending.push(data);
+    n += data.length;
+    if (n < 4096) return;
+    const out = new Float32Array(n);
+    let o = 0;
+    for (const c of pending) {
+      out.set(c, o);
+      o += c.length;
+    }
+    pending = [];
+    n = 0;
+    onChunk(out);
+  };
+  ctx.createMediaStreamSource(stream).connect(tap);
+  tap.connect(ctx.destination); // outputs silence; keeps the node pulled by the audio graph
+}
+
+/** Streams the stream's audio to the STT sidecar and plays any dub it returns. Returns a stop function. */
 export function startStt(stream: MediaStream, s: SttSettings, onEvent: (e: SttEvent) => void): () => void {
   if (!stream.getAudioTracks().length) {
     onEvent({ type: 'error', message: 'Live camera has no audio' });
@@ -148,13 +249,38 @@ export function startStt(stream: MediaStream, s: SttSettings, onEvent: (e: SttEv
   let ready = false;
   const ctx = new AudioContext({ sampleRate: 16000 });
   const ws = new WebSocket(sttSocketUrl(s, ctx.sampleRate));
+  ws.binaryType = 'arraybuffer';
   const fail = (message: string) => {
     failed = true;
     onEvent({ type: 'error', message });
   };
 
+  // Dub playback: its own context at the device rate (the 16 kHz capture context would muffle it),
+  // lines queued back to back.
+  let out: AudioContext | null = null;
+  let dubRate = 24000;
+  let playAt = 0;
+  const play = (pcm: Float32Array<ArrayBuffer>) => {
+    if (!pcm.length) return;
+    out ??= new AudioContext();
+    out.resume().catch(() => {});
+    const buf = out.createBuffer(1, pcm.length, dubRate);
+    buf.copyToChannel(pcm, 0);
+    const src = out.createBufferSource();
+    src.buffer = buf;
+    src.connect(out.destination);
+    playAt = Math.max(out.currentTime, playAt);
+    src.start(playAt);
+    playAt += buf.duration;
+  };
+
   ws.onmessage = e => {
-    const msg = JSON.parse(e.data) as SttEvent;
+    if (e.data instanceof ArrayBuffer) return play(new Float32Array(e.data));
+    const msg = JSON.parse(e.data) as SttEvent | { type: 'audio'; rate: number };
+    if (msg.type === 'audio') {
+      dubRate = msg.rate;
+      return;
+    }
     if (msg.type === 'ready') ready = true;
     if (msg.type === 'error') failed = true;
     onEvent(msg);
@@ -163,40 +289,63 @@ export function startStt(stream: MediaStream, s: SttSettings, onEvent: (e: SttEv
     if (!stopped && !failed) fail('STT service disconnected');
   };
 
-  (async () => {
-    try {
-      if (!ctx.audioWorklet) throw new Error('needs localhost or HTTPS');
-      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })));
-      if (stopped) return;
-      await ctx.resume();
-      const tap = new AudioWorkletNode(ctx, 'pcm-tap');
-      let pending: Float32Array[] = [];
-      let n = 0;
-      tap.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
-        if (!ready || ws.readyState !== WebSocket.OPEN) return; // drop audio while the model loads
-        pending.push(data);
-        n += data.length;
-        if (n < 4096) return; // ~256 ms per message
-        const out = new Float32Array(n);
-        let o = 0;
-        for (const c of pending) {
-          out.set(c, o);
-          o += c.length;
-        }
-        pending = [];
-        n = 0;
-        ws.send(out.buffer);
-      };
-      ctx.createMediaStreamSource(stream).connect(tap);
-      tap.connect(ctx.destination); // outputs silence; keeps the node pulled by the audio graph
-    } catch (e) {
-      if (!stopped) fail(`Audio capture failed: ${(e as Error).message}`);
-    }
-  })();
+  tapAudio(ctx, stream, pcm => {
+    if (ready && ws.readyState === WebSocket.OPEN) ws.send(pcm.buffer); // drop audio while models load
+  }).catch(e => {
+    if (!stopped) fail(`Audio capture failed: ${(e as Error).message}`);
+  });
 
   return () => {
     stopped = true;
     ws.close();
     ctx.close().catch(() => {});
+    out?.close().catch(() => {});
+  };
+}
+
+/** Records `seconds` of mic audio and saves it on the sidecar as the dub voice. Returns a cancel function. */
+export function recordVoice(seconds: number, onEvent: (e: SttEvent) => void): () => void {
+  let done = false;
+  let mic: MediaStream | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const ws = new WebSocket(socketUrl({ mode: 'voice', rate: String(ctx.sampleRate) }));
+  const release = () => {
+    clearTimeout(timer);
+    mic?.getTracks().forEach(t => t.stop());
+    ctx.close().catch(() => {});
+  };
+  const finish = (e: SttEvent) => {
+    if (done) return;
+    done = true;
+    release();
+    ws.close();
+    onEvent(e);
+  };
+
+  ws.onmessage = e => finish(JSON.parse(e.data) as SttEvent); // 'saved' or 'error'
+  ws.onclose = () => finish({ type: 'error', message: 'STT service disconnected' });
+
+  (async () => {
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (done) return release();
+      await tapAudio(ctx, mic, pcm => ws.readyState === WebSocket.OPEN && ws.send(pcm.buffer));
+      onEvent({ type: 'status', message: `Recording ${seconds} s… speak naturally` });
+      timer = setTimeout(() => {
+        release();
+        if (ws.readyState !== WebSocket.OPEN) return finish({ type: 'error', message: 'STT service unreachable' });
+        ws.send('save');
+        onEvent({ type: 'status', message: 'Saving voice sample…' });
+      }, seconds * 1000);
+    } catch (e) {
+      finish({ type: 'error', message: `Microphone: ${(e as Error).message}` });
+    }
+  })();
+
+  return () => {
+    done = true;
+    release();
+    ws.close();
   };
 }

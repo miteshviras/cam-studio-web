@@ -6,10 +6,12 @@ import { startStt, useSttSettings } from '@/lib/stt';
 const LINGER_MS = 6000;
 const RETRY_MS = 5000;
 
-/** Subtitle overlay for the program feed. Place inside a `relative` container. */
+type Line = { orig: string; tr?: string };
+
+/** Subtitle overlay for the program feed (plays the dub too, if on). Place inside a `relative` container. */
 export function LiveSubtitles({ stream, raised }: { stream?: MediaStream | null; raised?: boolean }) {
   const settings = useSttSettings();
-  const [lines, setLines] = useState<string[]>([]);
+  const [lines, setLines] = useState<Line[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -17,14 +19,22 @@ export function LiveSubtitles({ stream, raised }: { stream?: MediaStream | null;
     if (!settings.enabled || !stream) return;
     let linger: ReturnType<typeof setTimeout> | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    const showFor = () => {
+      clearTimeout(linger);
+      linger = setTimeout(() => setLines([]), LINGER_MS);
+    };
     const stop = startStt(stream, settings, e => {
       if (e.type === 'final') {
-        setLines(prev => [...prev.slice(-1), e.text]);
-        clearTimeout(linger);
-        linger = setTimeout(() => setLines([]), LINGER_MS);
+        // Two lines of plain subtitles, or one original + translation pair.
+        setLines(prev => [...(settings.target ? [] : prev.slice(-1)), { orig: e.text }]);
+        showFor();
+      } else if (e.type === 'translation') {
+        // The sidecar sends each translation right after its original.
+        setLines(prev => prev.map((l, i) => (i === prev.length - 1 ? { ...l, tr: e.text } : l)));
+        showFor();
       } else if (e.type === 'ready') {
         setStatus(null);
-      } else {
+      } else if ('message' in e) {
         setStatus(e.message);
         if (e.type === 'error') retry = setTimeout(() => setAttempt(a => a + 1), RETRY_MS);
       }
@@ -52,9 +62,12 @@ export function LiveSubtitles({ stream, raised }: { stream?: MediaStream | null;
       {lines.map((line, i) => (
         <p
           key={i}
-          className="max-w-[90%] text-center text-sm md:text-lg font-semibold leading-snug text-white bg-black/75 px-3 py-1 rounded"
+          className="max-w-[90%] text-center leading-snug bg-black/75 px-3 py-1 rounded"
         >
-          {line}
+          {line.tr !== undefined && (
+            <span className="block text-[11px] md:text-sm text-white/60">{line.orig}</span>
+          )}
+          <span className="block text-sm md:text-lg font-semibold text-white">{line.tr ?? line.orig}</span>
         </p>
       ))}
     </div>
