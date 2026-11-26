@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Captions, Cpu, Languages, Loader2, Mic } from 'lucide-react';
+import { ArrowLeft, Captions, Loader2, Mic } from 'lucide-react';
 import {
   DUB_ENGINES,
   DubEngine,
@@ -147,33 +147,17 @@ export default function SttSettingsPage() {
           />
         </label>
 
-        <fieldset className="bg-[#161922] border border-[#262b3a] rounded-xl p-4">
-          <legend className={label}>Engine</legend>
-          <div className="flex flex-col gap-2">
-            {(Object.keys(STT_ENGINES) as SttEngine[]).map(id => (
-              <label
-                key={id}
-                className={`flex gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
-                  s.engine === id ? 'border-blue-500 bg-blue-500/10' : 'border-[#262b3a] hover:border-[#3a4156]'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="engine"
-                  checked={s.engine === id}
-                  onChange={() => pickEngine(id)}
-                  className="mt-1 accent-blue-500"
-                />
-                <span>
-                  <span className="block text-sm font-semibold text-white">{STT_ENGINES[id].label}</span>
-                  <span className="block text-xs text-[#8a90a2] mt-0.5">{STT_ENGINES[id].blurb}</span>
-                </span>
-              </label>
-            ))}
+        {s.enabled && (
+          <>
+        <section className="bg-[#161922] border border-[#262b3a] rounded-xl p-4 grid gap-4 sm:grid-cols-3">
+          <div>
+            <label htmlFor="stt-engine" className={label}>Engine</label>
+            <select id="stt-engine" value={s.engine} onChange={e => pickEngine(e.target.value as SttEngine)} className={field}>
+              {(Object.keys(STT_ENGINES) as SttEngine[]).map(id => (
+                <option key={id} value={id}>{STT_ENGINES[id].label}</option>
+              ))}
+            </select>
           </div>
-        </fieldset>
-
-        <section className="bg-[#161922] border border-[#262b3a] rounded-xl p-4 grid gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor="stt-model" className={label}>Model</label>
             <select id="stt-model" value={s.model} onChange={e => saveSttSettings({ model: e.target.value })} className={field}>
@@ -200,125 +184,120 @@ export default function SttSettingsPage() {
               />
             )}
           </div>
-          <div className="sm:col-span-2">
-            <label htmlFor="stt-gate" className={label}>
-              Voice gate · {s.threshold.toFixed(3)}
-            </label>
-            <input
-              id="stt-gate"
-              type="range"
-              min={0.002}
-              max={0.05}
-              step={0.001}
-              value={s.threshold}
-              onChange={e => saveSttSettings({ threshold: Number(e.target.value) })}
-              className="w-full accent-blue-500"
-            />
-            <p className="text-xs text-[#8a90a2] mt-1">
-              Lower picks up quiet speakers; raise it if room noise produces junk subtitles.
-            </p>
-          </div>
-        </section>
-
-        <section className="bg-[#161922] border border-[#262b3a] rounded-xl p-4 flex flex-col gap-4">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Languages className="w-4 h-4 text-blue-400" />
-            Translation &amp; voice dub
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="stt-target" className={label}>Translate into</label>
-              <select id="stt-target" value={s.target} onChange={e => pickTarget(e.target.value)} className={field}>
-                <option value="">Off — original language only</option>
-                {TARGET_LANGUAGES.map(l => (
-                  <option key={l.value} value={l.value}>{l.label}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="stt-translator" className={label}>Translator</label>
-              <select
-                id="stt-translator"
-                value={s.translator}
-                disabled={!s.target}
-                onChange={e => saveSttSettings({ translator: e.target.value as Translator })}
-                className={field}
-              >
-                {(Object.keys(TRANSLATORS) as Translator[]).map(id => (
-                  <option key={id} value={id}>{TRANSLATORS[id].label}</option>
-                ))}
-              </select>
-            </div>
-            {s.target && <p className="sm:col-span-2 -mt-2 text-xs text-[#8a90a2]">{TRANSLATORS[s.translator].blurb}</p>}
-
-            <div>
-              <label htmlFor="stt-dub" className={label}>Speak it in the speaker&apos;s voice</label>
-              <select
-                id="stt-dub"
-                value={s.dub}
-                disabled={!s.target}
-                onChange={e => saveSttSettings({ dub: e.target.value as DubEngine | '' })}
-                className={field}
-              >
-                <option value="">Off — subtitles only</option>
-                {(Object.keys(DUB_ENGINES) as DubEngine[]).map(id => {
-                  const ok = DUB_ENGINES[id].languages.includes(s.target);
-                  return (
-                    <option key={id} value={id} disabled={!ok}>
-                      {DUB_ENGINES[id].label}
-                      {ok ? '' : ' — not this language'}
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="stt-duck" className={label}>
-                Original audio while dubbing · {Math.round(s.duck * 100)}%
+          <p className="sm:col-span-3 -mt-2 text-xs text-[#8a90a2]">{engine.blurb}</p>
+          <details className="sm:col-span-3 group">
+            <summary className="cursor-pointer select-none text-[11px] font-mono uppercase tracking-wider text-[#8a90a2] hover:text-white">
+              Advanced
+            </summary>
+            <div className="mt-3">
+              <label htmlFor="stt-gate" className={label}>
+                Voice gate · {s.threshold.toFixed(3)}
               </label>
               <input
-                id="stt-duck"
+                id="stt-gate"
                 type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={s.duck}
-                disabled={!s.dub}
-                onChange={e => saveSttSettings({ duck: Number(e.target.value) })}
-                className="w-full accent-blue-500 disabled:opacity-50"
+                min={0.002}
+                max={0.05}
+                step={0.001}
+                value={s.threshold}
+                onChange={e => saveSttSettings({ threshold: Number(e.target.value) })}
+                className="w-full accent-blue-500"
               />
+              <p className="text-xs text-[#8a90a2] mt-1">
+                Lower picks up quiet speakers; raise it if room noise produces junk subtitles.
+              </p>
             </div>
-            {s.dub && <p className="sm:col-span-2 -mt-2 text-xs text-[#8a90a2]">{DUB_ENGINES[s.dub].blurb}</p>}
-          </div>
+          </details>
+        </section>
 
-          <div className="flex flex-col gap-2 border-t border-[#262b3a] pt-4">
-            <div className="flex items-center gap-3">
-              <button onClick={record} disabled={voice?.kind === 'busy'} className={button}>
-                {voice?.kind === 'busy' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mic className="w-3.5 h-3.5" />}
-                Record {VOICE_SECONDS} s voice sample
-              </button>
-              <StatusText status={voice} />
-            </div>
-            <p className="text-xs text-[#8a90a2]">
-              The speaker reads anything aloud in their own language, close to this computer&apos;s mic. The dub clones
-              this voice. Recording again replaces it. The sample stays in the <code className="text-[#e2e4ea]">stt</code>{' '}
-              container.
-            </p>
+        <section className="bg-[#161922] border border-[#262b3a] rounded-xl p-4 grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="stt-target" className={label}>Translate into</label>
+            <select id="stt-target" value={s.target} onChange={e => pickTarget(e.target.value)} className={field}>
+              <option value="">Off — original language only</option>
+              {TARGET_LANGUAGES.map(l => (
+                <option key={l.value} value={l.value}>{l.label}</option>
+              ))}
+            </select>
           </div>
+          {s.target && (
+            <>
+              <div>
+                <label htmlFor="stt-translator" className={label}>Translator</label>
+                <select
+                  id="stt-translator"
+                  value={s.translator}
+                  onChange={e => saveSttSettings({ translator: e.target.value as Translator })}
+                  className={field}
+                >
+                  {(Object.keys(TRANSLATORS) as Translator[]).map(id => (
+                    <option key={id} value={id}>{TRANSLATORS[id].label}</option>
+                  ))}
+                </select>
+              </div>
+              <p className="sm:col-span-2 -mt-2 text-xs text-[#8a90a2]">{TRANSLATORS[s.translator].blurb}</p>
+
+              <div>
+                <label htmlFor="stt-dub" className={label}>Voice dub</label>
+                <select
+                  id="stt-dub"
+                  value={s.dub}
+                  onChange={e => saveSttSettings({ dub: e.target.value as DubEngine | '' })}
+                  className={field}
+                >
+                  <option value="">Off — subtitles only</option>
+                  {(Object.keys(DUB_ENGINES) as DubEngine[]).map(id => {
+                    const ok = DUB_ENGINES[id].languages.includes(s.target);
+                    return (
+                      <option key={id} value={id} disabled={!ok}>
+                        {DUB_ENGINES[id].label}
+                        {ok ? '' : ' — not this language'}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              {s.dub && (
+                <div>
+                  <label htmlFor="stt-duck" className={label}>
+                    Original audio while dubbing · {Math.round(s.duck * 100)}%
+                  </label>
+                  <input
+                    id="stt-duck"
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={s.duck}
+                    onChange={e => saveSttSettings({ duck: Number(e.target.value) })}
+                    className="w-full accent-blue-500"
+                  />
+                </div>
+              )}
+            </>
+          )}
+          {s.dub && (
+            <div className="sm:col-span-2 flex flex-col gap-2">
+              <p className="-mt-2 text-xs text-[#8a90a2]">{DUB_ENGINES[s.dub].blurb}</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <button onClick={record} disabled={voice?.kind === 'busy'} className={button}>
+                  {voice?.kind === 'busy' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mic className="w-3.5 h-3.5" />}
+                  Record {VOICE_SECONDS} s voice sample
+                </button>
+                <StatusText status={voice} />
+              </div>
+              <p className="text-xs text-[#8a90a2]">Read anything aloud near this computer&apos;s mic; recording again replaces it.</p>
+            </div>
+          )}
         </section>
 
         <section className="bg-[#161922] border border-[#262b3a] rounded-xl p-4 flex flex-col gap-3">
-          <div className="flex items-start gap-3">
-            <Cpu className="w-4 h-4 text-[#8a90a2] mt-0.5 shrink-0" />
-            <p className="text-xs text-[#8a90a2] leading-relaxed">
-              Runs locally in the <code className="text-[#e2e4ea]">stt</code> Docker container.{' '}
-              {s.target && s.translator === 'openrouter'
-                ? 'Audio stays on this machine; subtitle text is sent to OpenRouter for translation.'
-                : 'Nothing leaves this machine.'}{' '}
-              The first use of a model downloads it, which can take a few minutes. Load it here before going live.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
+          <p className="text-xs text-[#8a90a2]">
+            Runs in the <code className="text-[#e2e4ea]">stt</code> container
+            {s.target && s.translator === 'openrouter' ? '; subtitle text goes to OpenRouter.' : '; nothing leaves this machine.'}{' '}
+            First load downloads the models.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
             <button onClick={loadModel} disabled={test?.kind === 'busy'} className={button}>
               {test?.kind === 'busy' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Load &amp; test {s.target ? 'models' : 'model'}
@@ -327,6 +306,8 @@ export default function SttSettingsPage() {
           </div>
           {test?.kind === 'busy' && test.pct !== undefined && <ProgressBar pct={test.pct} />}
         </section>
+          </>
+        )}
       </main>
     </div>
   );

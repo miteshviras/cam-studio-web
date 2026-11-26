@@ -10,6 +10,7 @@ import {
 } from '@/types/cam-studio';
 import { VisualFxControlPanel } from './VisualFxControlPanel';
 import { LiveSubtitles } from './LiveSubtitles';
+import { Panel } from './Panel';
 import { isDubbing, useSttSettings } from '@/lib/stt';
 import {
   Radio,
@@ -756,21 +757,22 @@ export function ProgramMonitor({
       )}
 
       {/* Master PGM Audio VU Meter & Quick Controls Strip */}
-      <div className="bg-[#161922] border border-[#262b3a] p-3 rounded-xl flex flex-col md:flex-row items-center justify-between gap-4 shadow-md">
-        {/* Left: dBFS readout & Horizontal VU scale */}
+      <Panel
+        title="PGM Master Audio"
+        icon={<Volume2 className="w-4 h-4 text-emerald-400" />}
+        badge={
+          <span className="flex items-baseline gap-1 font-mono">
+            <span className="text-sm font-bold text-white">{dbReadout}</span>
+            <span className="text-[10px] text-[#8a90a2]">dBFS</span>
+          </span>
+        }
+      >
+      <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+        {/* Left: limiter & Horizontal VU scale */}
         <div className="flex items-center gap-3 w-full md:w-auto">
-          <div className="flex flex-col">
-            <span className="text-[10px] font-mono text-[#8a90a2] uppercase tracking-wider font-bold">
-              PGM Master Audio
-            </span>
-            <div className="flex items-baseline gap-1.5 font-mono">
-              <span className="text-lg font-bold text-white">{dbReadout}</span>
-              <span className="text-xs text-[#8a90a2]">dBFS</span>
-              <span className="text-[9px] bg-red-500/20 text-red-400 border border-red-500/30 px-1.5 py-0.5 rounded font-bold uppercase ml-1">
-                Limiter On
-              </span>
-            </div>
-          </div>
+          <span className="text-[9px] bg-red-500/20 text-red-400 border border-red-500/30 px-1.5 py-0.5 rounded font-mono font-bold uppercase">
+            Limiter On
+          </span>
 
           {/* Calibrated Horizontal Stereo VU Scale */}
           <div className="flex-1 md:w-72 flex flex-col gap-1">
@@ -870,15 +872,15 @@ export function ProgramMonitor({
           </button>
         </div>
       </div>
+      </Panel>
 
       {/* Crosspoint Switcher Direct Bus (PGM & PVW) */}
-      <div className="bg-[#13161f] border border-[#1d212d] p-3 rounded-xl shadow-md flex flex-col gap-2">
-        <div className="flex items-center justify-between text-xs font-mono">
-          <span className="text-[#8a90a2] font-bold uppercase tracking-wider text-[10px]">
-            Crosspoint Switcher Direct Bus
-          </span>
-          <span className="text-[#8a90a2] text-[10px]">DIRECT HARDWARE CUT SELECTOR</span>
-        </div>
+      <Panel
+        title="Crosspoint Switcher Direct Bus"
+        defaultOpen={false}
+        badge={<span className="hidden sm:inline text-[#8a90a2] text-[10px] font-mono">DIRECT HARDWARE CUT SELECTOR</span>}
+      >
+      <div className="flex flex-col gap-2">
 
         {/* PGM Bus Row (Red Tally) */}
         <div className="flex items-center gap-2">
@@ -954,6 +956,7 @@ export function ProgramMonitor({
           </div>
         </div>
       </div>
+      </Panel>
     </div>
   );
 }

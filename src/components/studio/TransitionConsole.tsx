@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { CameraSlotData, TransitionType } from '@/types/cam-studio';
 import { SlidersHorizontal, AudioLines, ArrowLeftRight, Volume2, VolumeX } from 'lucide-react';
+import { Panel } from './Panel';
 
 interface TransitionConsoleProps {
   transitionType: TransitionType;
@@ -56,19 +57,16 @@ export function TransitionConsole({
   return (
     <div className="flex flex-col gap-3 h-full">
       {/* Tactile Transition Control Box */}
-      <div className="bg-[#13161f] border border-[#1d212d] p-4 rounded-xl shadow-xl flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <ArrowLeftRight className="w-4 h-4 text-amber-400" />
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-white">
-              Transition Control
-            </span>
-          </div>
+      <Panel
+        title="Transition Control"
+        icon={<ArrowLeftRight className="w-4 h-4 text-amber-400" />}
+        badge={
           <span className="text-[10px] font-mono bg-[#1d212d] px-2 py-0.5 rounded text-[#8a90a2] border border-[#262b3a]">
             ENGINE: HARDWARE CUT
           </span>
-        </div>
-
+        }
+      >
+       <div className="flex flex-col gap-4">
         {/* CUT & AUTO Primary Execution Hardware Buttons */}
         <div className="grid grid-cols-2 gap-3">
           {/* CUT Button */}
@@ -154,24 +152,22 @@ export function TransitionConsole({
             </span>
           </div>
         </div>
-      </div>
+       </div>
+      </Panel>
 
       {/* 4-Channel Live Audio DSP Fader Console */}
-      <div className="bg-[#13161f] border border-[#1d212d] p-4 rounded-xl shadow-xl flex flex-col flex-1">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="w-4 h-4 text-emerald-400" />
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-white">
-              Audio DSP Strips
-            </span>
-          </div>
+      <Panel
+        title="Audio DSP Strips"
+        defaultOpen={false}
+        icon={<SlidersHorizontal className="w-4 h-4 text-emerald-400" />}
+        badge={
           <span className="text-[10px] font-mono bg-emerald-950/60 text-emerald-400 border border-emerald-800/40 px-2 py-0.5 rounded font-bold">
             48kHz / 24-BIT
           </span>
-        </div>
-
+        }
+      >
         {/* 4 Channel Fader Strips Grid */}
-        <div className="grid grid-cols-4 gap-2 flex-1">
+        <div className="grid grid-cols-4 gap-2">
           {firstFourSlots.map(slot => {
             const chNum = slot.slot;
             const isMuted = !!mutedChannels[chNum];
@@ -278,7 +274,7 @@ export function TransitionConsole({
             );
           })}
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }
