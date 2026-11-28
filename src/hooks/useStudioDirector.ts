@@ -635,14 +635,17 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
               liveCameraIdRef.current = newLiveId;
               updateAudioRoutingRef.current(newLiveId);
               setSlots(prev =>
-                prev.map(slot => ({
-                  ...slot,
-                  isLive: slot.id === newLiveId,
-                  isAudioMuted: slot.id !== newLiveId,
-                  profile: slot.id === newLiveId ? 'PROGRAM' : 'PREVIEW',
-                  resolution: slot.id === newLiveId ? '1280x720' : '640x360',
-                  fps: slot.id === newLiveId ? 30 : 20,
-                }))
+                prev.map(slot => {
+                  const isNowLive = !!newLiveId && slot.id === newLiveId;
+                  return {
+                    ...slot,
+                    isLive: isNowLive,
+                    isAudioMuted: !isNowLive,
+                    profile: isNowLive ? 'PROGRAM' : 'PREVIEW',
+                    resolution: isNowLive ? '1280x720' : '640x360',
+                    fps: isNowLive ? 30 : 20,
+                  };
+                })
               );
               break;
             }
@@ -765,7 +768,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
       updateAudioRoutingRef.current(targetId);
 
       // If we took preview live, move previous live to preview (flip-flop)
-      if (previewCameraIdRef.current === targetId) {
+      if (targetId && previewCameraIdRef.current === targetId) {
         const nextPreview = currentLive;
         setPreviewCameraId(nextPreview);
         previewCameraIdRef.current = nextPreview;
@@ -774,8 +777,8 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
       // Instant UI update for zero latency
       setSlots(prev =>
         prev.map(slot => {
-          const isNowLive = slot.id === targetId;
-          const isNowPreview = slot.id === (previewCameraIdRef.current);
+          const isNowLive = !!targetId && slot.id === targetId;
+          const isNowPreview = !!previewCameraIdRef.current && slot.id === previewCameraIdRef.current;
           return {
             ...slot,
             isLive: isNowLive,
@@ -856,13 +859,13 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
   }, [takeLive]);
 
   const takePreview = useCallback((cameraId: string | null) => {
-    const nextPreview = previewCameraIdRef.current === cameraId ? null : cameraId;
+    const nextPreview = cameraId && previewCameraIdRef.current === cameraId ? null : cameraId;
     setPreviewCameraId(nextPreview);
     previewCameraIdRef.current = nextPreview;
     setSlots(prev =>
       prev.map(slot => ({
         ...slot,
-        isPreview: slot.id === nextPreview,
+        isPreview: !!nextPreview && slot.id === nextPreview,
       }))
     );
   }, []);

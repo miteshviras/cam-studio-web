@@ -7,7 +7,6 @@ import { isDubbing, useSttSettings } from '@/lib/stt';
 import {
   Radio,
   Tv,
-  Sparkles,
   Maximize,
   Camera,
   Volume2,
@@ -18,6 +17,9 @@ import {
   SlidersHorizontal,
   Check,
   ShieldCheck,
+  QrCode,
+  Tv2,
+  VideoOff,
 } from 'lucide-react';
 
 interface EasyProductionStageProps {
@@ -34,6 +36,8 @@ interface EasyProductionStageProps {
   onTransitionTypeChange: (type: TransitionType) => void;
   isTransitioning: boolean;
   onSubtitleSync?: (state: ObsSubtitleState) => void;
+  onOpenMobileModal?: () => void;
+  onToggleSimulator?: () => void;
 }
 
 export function EasyProductionStage({
@@ -50,6 +54,8 @@ export function EasyProductionStage({
   onTransitionTypeChange,
   isTransitioning,
   onSubtitleSync,
+  onOpenMobileModal,
+  onToggleSimulator,
 }: EasyProductionStageProps) {
   const pgmVideoRef = useRef<HTMLVideoElement>(null);
   const pvwVideoRef = useRef<HTMLVideoElement>(null);
@@ -289,14 +295,44 @@ export function EasyProductionStage({
             ) : (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#0f1117] to-[#0b0d13] select-none">
                 <div className="w-12 h-12 rounded-xl bg-[#161922] border border-[#262b3a] flex items-center justify-center text-[#8a90a2] mb-2">
-                  <Tv className="w-6 h-6 text-red-500" />
+                  {activeConnectedSlots.length > 0 ? (
+                    <Tv className="w-6 h-6 text-red-500" />
+                  ) : (
+                    <VideoOff className="w-6 h-6 text-[#8a90a2]" />
+                  )}
                 </div>
                 <span className="text-xs font-mono font-bold text-white uppercase tracking-wider">
-                  PROGRAM ON STANDBY
+                  {activeConnectedSlots.length > 0 ? 'PROGRAM ON STANDBY' : 'NO CAMERAS CONNECTED'}
                 </span>
-                <span className="text-[11px] text-[#8a90a2] mt-1 max-w-[200px] leading-tight">
-                  Tap SWITCH LIVE or choose a camera card below to broadcast
+                <span className="text-[11px] text-[#8a90a2] mt-1 max-w-[240px] leading-tight">
+                  {activeConnectedSlots.length > 0
+                    ? 'Tap SWITCH LIVE or choose a camera card below to broadcast'
+                    : 'Connect a phone, open a webcam below, or run the simulator to get started.'}
                 </span>
+                {activeConnectedSlots.length === 0 && (onOpenMobileModal || onToggleSimulator) && (
+                  <div className="relative z-20 flex flex-wrap items-center justify-center gap-2 mt-3 pointer-events-auto">
+                    {onOpenMobileModal && (
+                      <button
+                        type="button"
+                        onClick={onOpenMobileModal}
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 text-[11px] font-mono font-bold transition-all"
+                      >
+                        <QrCode className="w-3 h-3" />
+                        <span>Connect Phone</span>
+                      </button>
+                    )}
+                    {onToggleSimulator && (
+                      <button
+                        type="button"
+                        onClick={onToggleSimulator}
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-[11px] font-mono font-bold transition-all"
+                      >
+                        <Tv2 className="w-3 h-3" />
+                        <span>Simulator</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -304,9 +340,25 @@ export function EasyProductionStage({
 
             {/* Top Overlay Badge */}
             <div className="relative z-10 p-2.5 bg-gradient-to-b from-black/80 via-black/30 to-transparent flex items-center justify-between pointer-events-auto">
-              <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase tracking-wider bg-red-600 text-white shadow-sm animate-pulse">
-                <span className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_6px_white]" />
-                <span>● ON AIR</span>
+              <div
+                className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase tracking-wider shadow-sm ${
+                  liveSlot
+                    ? 'bg-red-600 text-white animate-pulse'
+                    : 'bg-[#161922] text-[#8a90a2] border border-[#262b3a]'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    liveSlot ? 'bg-white shadow-[0_0_6px_white]' : 'bg-zinc-600'
+                  }`}
+                />
+                <span>
+                  {liveSlot
+                    ? '● ON AIR'
+                    : activeConnectedSlots.length > 0
+                    ? 'STANDBY'
+                    : 'NO INPUTS'}
+                </span>
                 {liveSlot && <span>• CAM {liveSlot.slot}</span>}
               </div>
 

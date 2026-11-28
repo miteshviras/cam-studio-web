@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Android APK Download (`MobileConnectModal`, `README.md`)**: Added a **Download APK** button and scannable Phone QR toggle linking directly to `Cam-Studio-Flutter`'s automated `latest-debug` GitHub Release APK, plus the app logo and **Download APK** badge in `README.md`.
+
+### Changed
+- Removed all `Sparkles` icons and `✨` UI sparkles across studio components (`ProgramMonitor`, `VisualFxControlPanel`, `CameraSlotCard`, `ObsConnectModal`, and `EasyProductionStage`) in favor of standard studio icons (`Sliders`, `Bot`, `Radio`, `Tv2`).
+
+### Fixed
+- Fixed `null === null` camera slot matching when `liveCameraId` or `previewCameraId` was `null`, which falsely showed `CAM 1` as `LIVE` / `CONNECTING LIVE FEED` when no cameras were connected; added an actionable **No Cameras Connected** onboarding slate with quick **Connect Phone** and **Start Simulator** actions in both Easy and Pro Program monitors.
+- Persisted the Easy / Pro switcher mode (`camstudio.uiMode`) in `localStorage` via `useSyncExternalStore` so reopening or refreshing the studio restores the last selected mode instead of resetting to Easy mode.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

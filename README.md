@@ -1,4 +1,15 @@
-# 🎥 CamStudio Web — 8-Camera Wireless Video Studio Switcher
+<div align="center">
+  <img src="src/app/apple-icon.png" alt="CamStudio Web Logo" width="96" height="96" />
+  <h1>CamStudio Web — 8-Camera Wireless Video Studio Switcher</h1>
+  <p>
+    <a href="https://github.com/miteshviras/Cam-Studio-Flutter/releases/download/latest-debug/cam-studio-debug.apk">
+      <img src="https://img.shields.io/badge/Download_APK-Android_Latest-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download APK" />
+    </a>
+    <a href="https://github.com/miteshviras/Cam-Studio-Flutter/releases">
+      <img src="https://img.shields.io/badge/All_Releases-Cam--Studio--Flutter-1D212D?style=for-the-badge&logo=github&logoColor=white" alt="All Flutter Releases" />
+    </a>
+  </p>
+</div>
 
 A high-performance, real-time wireless multi-camera video production switcher built with **Next.js 16 (Turbopack)**, **React 19**, **TypeScript**, **Tailwind CSS**, and low-latency **LAN WebRTC**.
 
@@ -94,7 +105,14 @@ When started, your terminal displays:
 
 The dedicated native Flutter app turns any Android or iOS device into a professional wireless studio camera unit.
 
-#### ✨ Key Mobile App Features:
+[![Download APK](https://img.shields.io/badge/Download_APK-cam--studio--debug.apk-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/miteshviras/Cam-Studio-Flutter/releases/download/latest-debug/cam-studio-debug.apk)
+
+- **Direct Android APK Download (GitHub Workflow Release):** [cam-studio-debug.apk (`latest-debug`)](https://github.com/miteshviras/Cam-Studio-Flutter/releases/download/latest-debug/cam-studio-debug.apk)
+- **All Versioned Releases:** [Cam-Studio-Flutter Releases](https://github.com/miteshviras/Cam-Studio-Flutter/releases)
+
+> On Android, open the downloaded `.apk` and allow **Install unknown apps** if prompted.
+
+#### Key Mobile App Features:
 - 📷 **Integrated QR Scanner**: Point camera at the Web Studio header QR code to auto-fill the host address, port, and 6-digit OTP pairing PIN instantly.
 - 🔍 **mDNS Auto-Discovery**: Automatically discovers `CamStudio-Host` (`_camstudio._tcp`) on the local network without needing manual IP entry.
 - 🚨 **Live Studio Tally Light**: Fullscreen border color indicating camera status (🔴 **RED** = LIVE On Air on Program PGM, 🟢 **GREEN/EMERALD** = Standby Preview PVW).
@@ -145,7 +163,7 @@ Composite multiple camera feeds onto the Program (PGM) broadcast output:
 - Quick-switch layout toolbar available directly above the Program Monitor.
 
 ### 2. Studio Visual Effects & Color Grading
-Access the visual effects suite by clicking **`✨ Visual FX & Auto-Director`**:
+Access the visual effects suite by clicking **`Visual FX & Auto-Director`**:
 - **8 Color Grading Presets**: `Raw / Clean`, `Cinematic`, `Teal & Orange`, `Noir B&W`, `Vivid Studio`, `Warm Golden`, `Vintage VHS`, and `Cyber Neon`.
 - **Image Calibration**: Real-time sliders for Brightness (50%–150%), Contrast (50%–150%), Saturation (0%–200%), and Soft Blur / Glow (0–8px).
 - **Lower-Third Broadcast Banner**: Customizable speaker name and subtitle badge.

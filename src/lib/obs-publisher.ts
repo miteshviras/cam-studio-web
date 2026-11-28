@@ -144,11 +144,11 @@ export class ObsPublisher {
     const { slots, liveCameraId, previewCameraId, multiCamLayout, uiMode } = this.snapshot;
 
     if (peer.source === 'program') {
-      const liveSlot = slots.find(s => s.id === liveCameraId) || null;
-      const previewSlot = slots.find(s => s.id === previewCameraId) || null;
+      const liveSlot = liveCameraId ? slots.find(s => s.id === liveCameraId) || null : null;
+      const previewSlot = previewCameraId ? slots.find(s => s.id === previewCameraId) || null : null;
       const secondarySlot =
         previewSlot ||
-        slots.find(s => s.isConnected && s.id !== liveSlot?.id) ||
+        slots.find(s => s.isConnected && s.id && s.id !== liveSlot?.id) ||
         slots[1] ||
         null;
 

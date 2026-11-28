@@ -13,9 +13,15 @@ import {
   Copy,
   Check,
   Globe,
-  Radio,
   ExternalLink,
+  Download,
+  QrCode,
 } from 'lucide-react';
+
+const FLUTTER_APK_DOWNLOAD_URL =
+  'https://github.com/miteshviras/Cam-Studio-Flutter/releases/download/latest-debug/cam-studio-debug.apk';
+const FLUTTER_RELEASES_URL =
+  'https://github.com/miteshviras/Cam-Studio-Flutter/releases';
 
 interface MobileConnectModalProps {
   isOpen: boolean;
@@ -40,6 +46,7 @@ export function MobileConnectModal({
 }: MobileConnectModalProps) {
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
   const [copiedOtp, setCopiedOtp] = useState(false);
+  const [showApkQr, setShowApkQr] = useState(false);
 
   // Cameras already connected when the modal opened; only a camera that joins after that closes it.
   const [known, setKnown] = useState<Set<string> | null>(null);
@@ -239,9 +246,76 @@ export function MobileConnectModal({
             </div>
           </div>
 
-          {/* Step-by-Step Instructions */}
+          {/* Step-by-Step Instructions + Direct Android APK Download */}
           <div className="space-y-2.5">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+            <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-emerald-300 flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    Cam Studio Android App (APK)
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Direct download from Cam-Studio-Flutter GitHub releases (latest workflow build).
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowApkQr(v => !v)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 transition-colors ${
+                      showApkQr
+                        ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+                        : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-700 text-zinc-300'
+                    }`}
+                    title="Show QR code to download APK directly on your Android phone"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>Phone QR</span>
+                  </button>
+                  <a
+                    href={FLUTTER_APK_DOWNLOAD_URL}
+                    download="cam-studio-debug.apk"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-sm"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download APK</span>
+                  </a>
+                </div>
+              </div>
+
+              {showApkQr && (
+                <div className="pt-2 border-t border-emerald-500/20 flex flex-col sm:flex-row items-center gap-3">
+                  <div className="p-2 rounded-lg bg-white text-black shrink-0">
+                    <QRCodeSVG
+                      value={FLUTTER_APK_DOWNLOAD_URL}
+                      size={112}
+                      level="M"
+                      includeMargin={false}
+                    />
+                  </div>
+                  <div className="space-y-1 text-[11px] text-zinc-300">
+                    <div className="font-semibold text-white">Scan with Android camera to install APK</div>
+                    <p className="text-zinc-400">
+                      Open the downloaded <code className="text-emerald-300">cam-studio-debug.apk</code> and allow <strong>Install unknown apps</strong> if prompted.
+                    </p>
+                    <a
+                      href={FLUTTER_RELEASES_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 underline"
+                    >
+                      <span>View all releases on GitHub</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400 pt-1">
               How to Connect with Cam-Studio-Flutter:
             </h4>
             <div className="space-y-2 text-xs text-zinc-300">

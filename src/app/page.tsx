@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { useStudioDirector } from '@/hooks/useStudioDirector';
 import { StudioHeader } from '@/components/studio/StudioHeader';
 import { EasyProductionStage } from '@/components/studio/EasyProductionStage';
@@ -13,8 +13,47 @@ import { MobileConnectModal } from '@/components/studio/MobileConnectModal';
 import { ObsConnectModal } from '@/components/studio/ObsConnectModal';
 import { AppWindow, ArrowDownToLine } from 'lucide-react';
 
+type UiMode = 'easy' | 'pro';
+const UI_MODE_STORAGE_KEY = 'camstudio.uiMode';
+const uiModeListeners = new Set<() => void>();
+
+function readStoredUiMode(): UiMode {
+  try {
+    return localStorage.getItem(UI_MODE_STORAGE_KEY) === 'pro' ? 'pro' : 'easy';
+  } catch {
+    return 'easy';
+  }
+}
+
+function subscribeUiMode(cb: () => void) {
+  uiModeListeners.add(cb);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === UI_MODE_STORAGE_KEY) cb();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    uiModeListeners.delete(cb);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+function writeStoredUiMode(next: UiMode) {
+  try {
+    localStorage.setItem(UI_MODE_STORAGE_KEY, next);
+  } catch {}
+  uiModeListeners.forEach(cb => cb());
+}
+
 export default function StudioHomePage() {
-  const [uiMode, setUiMode] = useState<'easy' | 'pro'>('easy');
+  const uiMode = useSyncExternalStore(
+    subscribeUiMode,
+    readStoredUiMode,
+    () => 'easy' as const
+  );
+  const setUiMode = useCallback((next: UiMode | ((prev: UiMode) => UiMode)) => {
+    const resolved = typeof next === 'function' ? next(readStoredUiMode()) : next;
+    writeStoredUiMode(resolved);
+  }, []);
   const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
   const [isObsModalOpen, setIsObsModalOpen] = useState(false);
   const [isMultiviewPoppedOut, setIsMultiviewPoppedOut] = useState(false);
@@ -66,8 +105,8 @@ export default function StudioHomePage() {
   } = useStudioDirector({ publishObs: true, uiMode });
 
   // Active live & preview slots
-  const liveSlot = slots.find(s => s.id === liveCameraId) || null;
-  const previewSlot = slots.find(s => s.id === previewCameraId) || null;
+  const liveSlot = liveCameraId ? slots.find(s => s.id === liveCameraId) || null : null;
+  const previewSlot = previewCameraId ? slots.find(s => s.id === previewCameraId) || null : null;
   const connectedCount = slots.filter(s => s.isConnected).length;
 
   // Toggle Virtual Simulator for all empty slots
@@ -125,7 +164,7 @@ export default function StudioHomePage() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [slots, takeLive, executeAutoTake, executeCut]);
+  }, [slots, takeLive, executeAutoTake, executeCut, setUiMode]);
 
   return (
     <div className="min-h-screen bg-[#0b0d13] text-[#e2e4ea] flex flex-col font-sans select-none">
@@ -179,6 +218,8 @@ export default function StudioHomePage() {
               onTransitionTypeChange={setTransitionType}
               isTransitioning={isTransitioning}
               onSubtitleSync={publishObsSubtitles}
+              onOpenMobileModal={() => setIsMobileModalOpen(true)}
+              onToggleSimulator={handleToggleSimulator}
             />
           </section>
         ) : (
@@ -206,6 +247,8 @@ export default function StudioHomePage() {
                 onAutoDirectorChange={setAutoDirectorConfig}
                 autoDirectorLog={autoDirectorLog}
                 onSubtitleSync={publishObsSubtitles}
+                onOpenMobileModal={() => setIsMobileModalOpen(true)}
+                onToggleSimulator={handleToggleSimulator}
               />
             </div>
 

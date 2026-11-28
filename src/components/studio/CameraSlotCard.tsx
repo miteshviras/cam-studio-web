@@ -9,7 +9,7 @@ import {
   Pencil,
   Trash2,
   Tv,
-  Sparkles,
+  Tv2,
   Volume2,
   Check,
   X,
@@ -201,7 +201,7 @@ export function CameraSlotCard({
               }}
               className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#1d212d] hover:bg-[#262b3a] text-amber-400 border border-amber-500/30 flex items-center gap-1 transition-all"
             >
-              <Sparkles className="w-2.5 h-2.5 text-amber-400" />
+              <Tv2 className="w-2.5 h-2.5 text-amber-400" />
               Simulate
             </button>
             {onAddWebcam && (

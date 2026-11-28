@@ -41,7 +41,7 @@ export default function MultiviewPage() {
   const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const liveSlot = slots.find(s => s.id === liveCameraId) || null;
+  const liveSlot = liveCameraId ? slots.find(s => s.id === liveCameraId) || null : null;
   const connectedCount = slots.filter(s => s.isConnected).length;
 
   const toggleFullscreen = () => {

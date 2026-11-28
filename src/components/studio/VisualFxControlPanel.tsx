@@ -14,7 +14,6 @@ import {
   SplitSquareVertical,
   Layers,
   LayoutGrid,
-  Sparkles,
   Sliders,
   Type,
   Eye,
@@ -244,7 +243,7 @@ export function VisualFxControlPanel({
       <div>
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-1.5 text-white font-bold uppercase tracking-wider">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <Sliders className="w-3.5 h-3.5 text-amber-400" />
             <span>Visual Filters & Grading</span>
           </div>
           <button

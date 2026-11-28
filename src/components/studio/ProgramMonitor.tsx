@@ -21,7 +21,6 @@ import {
   VolumeX,
   Maximize,
   Tv,
-  Sparkles,
   Grid3X3,
   Check,
   Layout,
@@ -32,6 +31,9 @@ import {
   Sliders,
   ChevronDown,
   ChevronUp,
+  QrCode,
+  Tv2,
+  VideoOff,
 } from 'lucide-react';
 
 interface ProgramMonitorProps {
@@ -54,6 +56,8 @@ interface ProgramMonitorProps {
   onAutoDirectorChange?: (cfg: AutoDirectorConfig) => void;
   autoDirectorLog?: string | null;
   onSubtitleSync?: (state: ObsSubtitleState) => void;
+  onOpenMobileModal?: () => void;
+  onToggleSimulator?: () => void;
 }
 
 export function ProgramMonitor({
@@ -76,6 +80,8 @@ export function ProgramMonitor({
   onAutoDirectorChange,
   autoDirectorLog,
   onSubtitleSync,
+  onOpenMobileModal,
+  onToggleSimulator,
 }: ProgramMonitorProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const secondaryVideoRef = useRef<HTMLVideoElement>(null);
@@ -88,11 +94,11 @@ export function ProgramMonitor({
   const [showSafeGrid, setShowSafeGrid] = useState(false);
   const [isFxDrawerOpen, setIsFxDrawerOpen] = useState(false);
 
-  // Identify secondary and quad slots
+  // Identify connected status, secondary, and quad slots
+  const hasConnectedCameras = slots.some(s => s.isConnected);
   const secondarySlot =
     previewSlot ||
-    slots.find(s => s.isConnected && s.id !== liveSlot?.id) ||
-    slots[1] ||
+    slots.find(s => s.isConnected && s.id && s.id !== liveSlot?.id) ||
     null;
 
   const quadSlots = useMemo(() => {
@@ -263,8 +269,8 @@ export function ProgramMonitor({
               : 'bg-[#161922] hover:bg-[#262b3a] text-[#8a90a2] hover:text-white border-[#262b3a]'
           }`}
         >
-          <Sparkles className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-          <span>✨ Visual FX & Auto-Director</span>
+          <Sliders className="w-3.5 h-3.5 text-amber-400" />
+          <span>Visual FX &amp; Auto-Director</span>
           {autoDirector?.enabled && (
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" title="AI Auto-Director Active" />
           )}
@@ -494,7 +500,7 @@ export function ProgramMonitor({
             {/* Auto-Director Notification Toast */}
             {autoDirectorLog && (
               <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-emerald-950/95 backdrop-blur-md border border-emerald-500 text-emerald-300 px-3.5 py-1.5 rounded-full text-xs font-mono font-bold shadow-[0_0_24px_rgba(16,185,129,0.5)] animate-in fade-in slide-in-from-top-2">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
+                <Bot className="w-3.5 h-3.5 text-emerald-400" />
                 <span>{autoDirectorLog}</span>
               </div>
             )}
@@ -514,21 +520,52 @@ export function ProgramMonitor({
           </div>
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-[#0b0d13] via-[#0f1117] to-[#0b0d13] select-none">
-            <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#e2e4ea_1px,transparent_1px)] [background-size:20px_20px]" />
-            <div className="relative z-10 flex flex-col items-center text-center p-6 max-w-md">
+            <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#e2e4ea_1px,transparent_1px)] [background-size:20px_20px] pointer-events-none" />
+            <div className="relative z-30 flex flex-col items-center text-center p-6 max-w-md pointer-events-auto">
               <div className="w-16 h-16 rounded-2xl bg-[#161922] border border-[#262b3a] flex items-center justify-center mb-4 text-[#8a90a2] shadow-xl">
-                <Tv className="w-8 h-8 text-red-500" />
+                {hasConnectedCameras ? (
+                  <Tv className="w-8 h-8 text-red-500" />
+                ) : (
+                  <VideoOff className="w-8 h-8 text-[#8a90a2]" />
+                )}
               </div>
               <h3 className="text-base font-bold text-white tracking-widest uppercase font-mono mb-1">
-                PROGRAM MONITOR • STANDBY
+                {hasConnectedCameras ? 'PROGRAM MONITOR • STANDBY' : 'NO CAMERAS CONNECTED'}
               </h3>
               <p className="text-xs text-[#8a90a2] mb-4 leading-relaxed font-sans">
-                No active live feed. Click any camera slot below or use direct cross-point buttons to switch to Master Program.
+                {hasConnectedCameras
+                  ? 'Cameras ready. Click any camera slot below or press keys [1–8] / CUT to switch live.'
+                  : 'Pair a phone via QR/PIN, attach a local webcam in any slot below, or launch the virtual test simulator.'}
               </p>
-              <div className="flex items-center gap-2 text-[11px] font-mono text-[#8a90a2] px-3 py-1 rounded-full bg-[#161922] border border-[#262b3a]">
-                <Sparkles className="w-3.5 h-3.5 text-red-500" />
-                <span>8-Channel Matrix Armed</span>
-              </div>
+              {hasConnectedCameras ? (
+                <div className="flex items-center gap-2 text-[11px] font-mono text-[#8a90a2] px-3 py-1 rounded-full bg-[#161922] border border-[#262b3a]">
+                  <Radio className="w-3.5 h-3.5 text-red-500" />
+                  <span>{slots.filter(s => s.isConnected).length} Source{slots.filter(s => s.isConnected).length === 1 ? '' : 's'} Ready</span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {onOpenMobileModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenMobileModal}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 text-xs font-mono font-bold transition-all"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>Connect Phone</span>
+                    </button>
+                  )}
+                  {onToggleSimulator && (
+                    <button
+                      type="button"
+                      onClick={onToggleSimulator}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold transition-all"
+                    >
+                      <Tv2 className="w-3.5 h-3.5" />
+                      <span>Start Simulator</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -567,8 +604,18 @@ export function ProgramMonitor({
                   : 'bg-[#161922] text-[#8a90a2] border border-[#262b3a]'
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-white shadow-[0_0_6px_white]" />
-              <span>● LIVE • PGM</span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  liveSlot ? 'bg-white shadow-[0_0_6px_white]' : 'bg-zinc-600'
+                }`}
+              />
+              <span>
+                {liveSlot
+                  ? '● LIVE • PGM'
+                  : hasConnectedCameras
+                  ? 'PGM • STANDBY'
+                  : 'NO CAMERAS'}
+              </span>
               {liveSlot && (
                 <span className="opacity-90 pl-1 border-l border-white/30">
                   CAM {liveSlot.slot}
@@ -595,7 +642,7 @@ export function ProgramMonitor({
               </div>
             ) : (
               <span className="text-[11px] font-mono text-[#8a90a2] bg-[#0f1117]/80 px-2 py-0.5 rounded border border-[#262b3a]">
-                FEED IDLE
+                {hasConnectedCameras ? 'FEED IDLE' : 'NO INPUTS'}
               </span>
             )}
 
