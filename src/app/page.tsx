@@ -10,9 +10,15 @@ import { MultiviewGrid } from '@/components/studio/MultiviewGrid';
 import { PopoutWindow } from '@/components/studio/PopoutWindow';
 import { TelemetryDock } from '@/components/studio/TelemetryDock';
 import { MobileConnectModal } from '@/components/studio/MobileConnectModal';
+import { ObsConnectModal } from '@/components/studio/ObsConnectModal';
 import { AppWindow, ArrowDownToLine } from 'lucide-react';
 
 export default function StudioHomePage() {
+  const [uiMode, setUiMode] = useState<'easy' | 'pro'>('easy');
+  const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
+  const [isObsModalOpen, setIsObsModalOpen] = useState(false);
+  const [isMultiviewPoppedOut, setIsMultiviewPoppedOut] = useState(false);
+
   const {
     slots,
     liveCameraId,
@@ -55,11 +61,9 @@ export default function StudioHomePage() {
     autoDirectorConfig,
     setAutoDirectorConfig,
     autoDirectorLog,
-  } = useStudioDirector();
-
-  const [uiMode, setUiMode] = useState<'easy' | 'pro'>('easy');
-  const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
-  const [isMultiviewPoppedOut, setIsMultiviewPoppedOut] = useState(false);
+    obsViewers,
+    publishObsSubtitles,
+  } = useStudioDirector({ publishObs: true, uiMode });
 
   // Active live & preview slots
   const liveSlot = slots.find(s => s.id === liveCameraId) || null;
@@ -144,6 +148,8 @@ export default function StudioHomePage() {
         onSelectUiMode={setUiMode}
         onRegenerateOtp={regenerateOtp}
         onOpenMobileModal={() => setIsMobileModalOpen(true)}
+        onOpenObsModal={() => setIsObsModalOpen(true)}
+        obsConnectedCount={obsViewers.length}
         onToggleRecord={handleToggleRecord}
         onTakeSnapshot={() => {
           const video = document.querySelector('video') as HTMLVideoElement | null;
@@ -172,6 +178,7 @@ export default function StudioHomePage() {
               transitionType={transitionType}
               onTransitionTypeChange={setTransitionType}
               isTransitioning={isTransitioning}
+              onSubtitleSync={publishObsSubtitles}
             />
           </section>
         ) : (
@@ -198,6 +205,7 @@ export default function StudioHomePage() {
                 autoDirector={autoDirectorConfig}
                 onAutoDirectorChange={setAutoDirectorConfig}
                 autoDirectorLog={autoDirectorLog}
+                onSubtitleSync={publishObsSubtitles}
               />
             </div>
 
@@ -314,6 +322,16 @@ export default function StudioHomePage() {
         mainPort={mainPort}
         auxPort={auxPort}
         httpsPort={httpsPort}
+      />
+
+      {/* OBS Studio Browser Source Setup Modal */}
+      <ObsConnectModal
+        isOpen={isObsModalOpen}
+        onClose={() => setIsObsModalOpen(false)}
+        hostIps={hostIps}
+        mainPort={mainPort}
+        slots={slots}
+        obsViewers={obsViewers}
       />
     </div>
   );

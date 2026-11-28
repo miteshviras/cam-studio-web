@@ -10,16 +10,25 @@ import {
   PipPosition,
   VideoFxSettings,
   AutoDirectorConfig,
-  VisionScore,
+  ObsViewerSummary,
+  ObsSubtitleState,
+  ObsProgramState,
 } from '@/types/cam-studio';
 import { AudioMeter } from '@/lib/audio-meter';
 import { createVirtualCameraStream } from '@/lib/virtual-camera';
 import { openWebcam, WebcamDevice } from '@/lib/webcam';
 import { VisionAnalyzer } from '@/lib/vision-analyzer';
+import { ObsPublisher } from '@/lib/obs-publisher';
 
 const TOTAL_SLOTS = 8;
 
-export function useStudioDirector() {
+export interface UseStudioDirectorOptions {
+  publishObs?: boolean;
+  uiMode?: 'easy' | 'pro';
+}
+
+export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
+  const { publishObs = false, uiMode = 'easy' } = options;
   const [slots, setSlots] = useState<CameraSlotData[]>(() =>
     Array.from({ length: TOTAL_SLOTS }, (_, i) => ({
       slot: i + 1,
@@ -77,14 +86,21 @@ export function useStudioDirector() {
     prioritizeClarity: true,
   });
   const [autoDirectorLog, setAutoDirectorLog] = useState<string | null>(null);
+  const [obsViewers, setObsViewers] = useState<ObsViewerSummary[]>([]);
 
   // References to preserve instances across re-renders
   const slotsRef = useRef<CameraSlotData[]>(slots);
   slotsRef.current = slots;
+  const uiModeRef = useRef<'easy' | 'pro'>(uiMode);
+  useEffect(() => {
+    uiModeRef.current = uiMode;
+  }, [uiMode]);
   const liveCameraIdRef = useRef<string | null>(null);
   const previewCameraIdRef = useRef<string | null>(null);
   const hostIpsRef = useRef<string[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
+  const obsPublisherRef = useRef<ObsPublisher | null>(null);
+  const lastObsStateKeyRef = useRef<string>('');
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteDescSetRef = useRef<Map<string, boolean>>(new Map());
   const pendingCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
@@ -152,6 +168,101 @@ export function useStudioDirector() {
   }, []);
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
+
+  const publishObsSubtitles = useCallback(
+    (subState: ObsSubtitleState) => {
+      if (!publishObs) return;
+      sendMessageRef.current({
+        type: 'OBS_SUBTITLE_STATE',
+        payload: subState,
+      });
+    },
+    [publishObs]
+  );
+
+  // Initialize OBS WebRTC Publisher only when this Director session owns OBS output
+  useEffect(() => {
+    if (!publishObs) return;
+    const publisher = new ObsPublisher(
+      {
+        uiMode: uiModeRef.current,
+        slots: slotsRef.current,
+        liveCameraId: liveCameraIdRef.current,
+        previewCameraId: previewCameraIdRef.current,
+        multiCamLayout,
+      },
+      msg => sendMessageRef.current(msg),
+      () =>
+        hostIpsRef.current[0] ||
+        (typeof window !== 'undefined' &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+          ? window.location.hostname
+          : '')
+    );
+    obsPublisherRef.current = publisher;
+    return () => {
+      publisher.destroy();
+      obsPublisherRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publishObs]);
+
+  // Keep OBS WebRTC tracks and synced program layout state up to date
+  useEffect(() => {
+    if (!publishObs) return;
+    obsPublisherRef.current?.updateSnapshot({
+      uiMode,
+      slots,
+      liveCameraId,
+      previewCameraId,
+      multiCamLayout,
+    });
+
+    if (!isWsConnected) return;
+
+    const slotMeta = slots.map(s => ({
+      slot: s.slot,
+      id: s.id,
+      name: s.name,
+      isConnected: s.isConnected,
+      isLive: s.isLive,
+      isPreview: s.isPreview,
+      localSource: s.localSource,
+      hasStream: !!s.stream,
+    }));
+
+    const statePayload: ObsProgramState = {
+      uiMode,
+      liveCameraId,
+      previewCameraId,
+      multiCamLayout,
+      pipPosition,
+      videoFx,
+      transitionType,
+      slots: slotMeta,
+    };
+
+    const nextKey = JSON.stringify(statePayload);
+    if (nextKey !== lastObsStateKeyRef.current) {
+      lastObsStateKeyRef.current = nextKey;
+      sendMessageRef.current({
+        type: 'OBS_PROGRAM_STATE',
+        payload: { state: statePayload },
+      });
+    }
+  }, [
+    publishObs,
+    isWsConnected,
+    uiMode,
+    slots,
+    liveCameraId,
+    previewCameraId,
+    multiCamLayout,
+    pipPosition,
+    videoFx,
+    transitionType,
+  ]);
 
   // Set audio routing based on live camera
   const updateAudioRouting = useCallback((activeLiveId: string | null) => {
@@ -424,7 +535,7 @@ export function useStudioDirector() {
       if (!isMounted) return;
 
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws?role=director`;
+      const wsUrl = `${protocol}//${window.location.host}/ws?role=director${publishObs ? '&obsPublisher=1' : ''}`;
 
       ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -434,6 +545,7 @@ export function useStudioDirector() {
           ws?.close();
           return;
         }
+        lastObsStateKeyRef.current = '';
         setIsWsConnected(true);
       };
 
@@ -443,7 +555,7 @@ export function useStudioDirector() {
           const msg: SignalMessage = JSON.parse(event.data);
           switch (msg.type) {
             case 'DIRECTOR_SYNC': {
-              const { otp, liveCameraId: syncLiveId, cameras, hostIps: syncIps, mainPort: mPort, auxPort: aPort, httpsPort: hPort } = msg.payload;
+              const { otp, liveCameraId: syncLiveId, cameras, hostIps: syncIps, mainPort: mPort, auxPort: aPort, httpsPort: hPort, obsViewers: syncObsViewers } = msg.payload;
               if (otp) setOtp(otp);
               if (syncLiveId !== undefined) {
                 setLiveCameraId(syncLiveId);
@@ -457,6 +569,57 @@ export function useStudioDirector() {
               if (aPort) setAuxPort(aPort);
               if (hPort) setHttpsPort(hPort);
               applyCameraListRef.current(cameras || []);
+              if (Array.isArray(syncObsViewers)) {
+                setObsViewers(syncObsViewers);
+                if (publishObs) {
+                  obsPublisherRef.current?.syncViewers(syncObsViewers);
+                }
+              }
+              break;
+            }
+
+            case 'OBS_VIEWERS_UPDATE': {
+              setObsViewers(msg.payload?.viewers || []);
+              break;
+            }
+
+            case 'OBS_VIEWER_JOINED': {
+              if (publishObs && msg.payload?.obsId) {
+                void obsPublisherRef.current?.handleViewerJoined(
+                  msg.payload.obsId,
+                  msg.payload.source || 'program'
+                );
+              }
+              break;
+            }
+
+            case 'OBS_VIEWER_LEFT': {
+              if (publishObs && msg.payload?.obsId) {
+                obsPublisherRef.current?.handleViewerLeft(msg.payload.obsId);
+              }
+              break;
+            }
+
+            case 'OBS_WEBRTC_ANSWER': {
+              if (publishObs && msg.payload?.obsId) {
+                void obsPublisherRef.current?.handleAnswer(
+                  msg.payload.obsId,
+                  msg.payload.sdp,
+                  msg.payload.sdpType
+                );
+              }
+              break;
+            }
+
+            case 'OBS_ICE_CANDIDATE': {
+              if (publishObs && msg.payload?.obsId) {
+                void obsPublisherRef.current?.handleRemoteCandidate(
+                  msg.payload.obsId,
+                  msg.payload.candidate,
+                  msg.payload.sdpMid,
+                  msg.payload.sdpMLineIndex
+                );
+              }
               break;
             }
 
@@ -588,7 +751,7 @@ export function useStudioDirector() {
         }
       }
     };
-  }, []);
+  }, [publishObs]);
 
   // Actions
   const takeLive = useCallback(
@@ -1079,5 +1242,7 @@ export function useStudioDirector() {
     autoDirectorConfig,
     setAutoDirectorConfig,
     autoDirectorLog,
+    obsViewers,
+    publishObsSubtitles,
   };
 }

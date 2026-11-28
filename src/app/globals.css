@@ -51,3 +51,20 @@ body {
 * {
   scrollbar-width: none;
 }
+
+/* Modal dialog scroll containment */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(4px);
+}
+
+/* Transparent canvas mode for OBS Browser Source standby */
+html.obs-transparent,
+html.obs-transparent body {
+  background: transparent !important;
+}

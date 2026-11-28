@@ -66,7 +66,59 @@ export type SignalType =
   | 'DIRECTOR_RENAME'
   | 'DIRECTOR_KICK'
   | 'DIRECTOR_NEW_OTP'
+  | 'OBS_INIT'
+  | 'OBS_VIEWER_JOINED'
+  | 'OBS_VIEWER_LEFT'
+  | 'OBS_VIEWERS_UPDATE'
+  | 'OBS_WEBRTC_OFFER'
+  | 'OBS_WEBRTC_ANSWER'
+  | 'OBS_ICE_CANDIDATE'
+  | 'OBS_PROGRAM_STATE'
+  | 'OBS_SUBTITLE_STATE'
+  | 'OBS_DIRECTOR_STATUS'
+  | 'OBS_REQUEST_STREAM'
   | 'UNKNOWN';
+
+export type ObsStandbyMode = 'black' | 'transparent' | 'slate';
+
+export interface ObsViewerSummary {
+  id: string;
+  source: string;
+  connectedAt: number;
+}
+
+export interface ObsSubtitleLine {
+  orig: string;
+  tr?: string;
+}
+
+export interface ObsSubtitleState {
+  enabled: boolean;
+  lines: ObsSubtitleLine[];
+  status: string | null;
+}
+
+export interface ObsSlotMeta {
+  slot: number;
+  id: string | null;
+  name: string;
+  isConnected: boolean;
+  isLive: boolean;
+  isPreview?: boolean;
+  localSource?: 'simulator' | 'webcam';
+  hasStream: boolean;
+}
+
+export interface ObsProgramState {
+  uiMode: 'easy' | 'pro';
+  liveCameraId: string | null;
+  previewCameraId: string | null;
+  multiCamLayout: MultiCamLayout;
+  pipPosition: PipPosition;
+  videoFx: VideoFxSettings;
+  transitionType: TransitionType;
+  slots: ObsSlotMeta[];
+}
 
 export interface SignalMessage {
   type: string;

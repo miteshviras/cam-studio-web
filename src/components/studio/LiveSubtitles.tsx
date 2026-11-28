@@ -1,19 +1,39 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { startStt, useSttSettings } from '@/lib/stt';
+import { ObsSubtitleLine, ObsSubtitleState } from '@/types/cam-studio';
 
 const LINGER_MS = 6000;
 const RETRY_MS = 5000;
 
-type Line = { orig: string; tr?: string };
-
 /** Subtitle overlay for the program feed (plays the dub too, if on). Place inside a `relative` container. */
-export function LiveSubtitles({ stream, raised }: { stream?: MediaStream | null; raised?: boolean }) {
+export function LiveSubtitles({
+  stream,
+  raised,
+  onSubtitleSync,
+}: {
+  stream?: MediaStream | null;
+  raised?: boolean;
+  onSubtitleSync?: (state: ObsSubtitleState) => void;
+}) {
   const settings = useSttSettings();
-  const [lines, setLines] = useState<Line[]>([]);
+  const [lines, setLines] = useState<ObsSubtitleLine[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const onSubtitleSyncRef = useRef(onSubtitleSync);
+
+  useEffect(() => {
+    onSubtitleSyncRef.current = onSubtitleSync;
+  }, [onSubtitleSync]);
+
+  useEffect(() => {
+    onSubtitleSyncRef.current?.({
+      enabled: settings.enabled,
+      lines,
+      status,
+    });
+  }, [settings.enabled, lines, status]);
 
   useEffect(() => {
     if (!settings.enabled || !stream) return;

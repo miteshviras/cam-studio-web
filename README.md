@@ -2,7 +2,7 @@
 
 A high-performance, real-time wireless multi-camera video production switcher built with **Next.js 16 (Turbopack)**, **React 19**, **TypeScript**, **Tailwind CSS**, and low-latency **LAN WebRTC**.
 
-CamStudio Web operates as the **Director Host Studio** where up to **8 mobile cameras** (running the companion [Cam-Studio-Flutter](file:///C:/Users/mitesh/StudioProjects/Cam-Studio-Flutter) app or mobile browsers) connect wirelessly over local Wi-Fi or hotspot.
+CamStudio Web operates as the **Director Host Studio** where up to **8 mobile cameras** (running the companion [Cam-Studio-Flutter](https://github.com/miteshviras/Cam-Studio-Flutter) app or mobile browsers) connect wirelessly over local Wi-Fi or hotspot.
 
 ---
 
@@ -89,11 +89,38 @@ When started, your terminal displays:
 ## 📱 Connecting Mobile Camera Units
 
 ### Option A: Using the Flutter Mobile App (Recommended)
+
+📱 **Mobile Companion App Repository**: [github.com/miteshviras/Cam-Studio-Flutter](https://github.com/miteshviras/Cam-Studio-Flutter)
+
+The dedicated native Flutter app turns any Android or iOS device into a professional wireless studio camera unit.
+
+#### ✨ Key Mobile App Features:
+- 📷 **Integrated QR Scanner**: Point camera at the Web Studio header QR code to auto-fill the host address, port, and 6-digit OTP pairing PIN instantly.
+- 🔍 **mDNS Auto-Discovery**: Automatically discovers `CamStudio-Host` (`_camstudio._tcp`) on the local network without needing manual IP entry.
+- 🚨 **Live Studio Tally Light**: Fullscreen border color indicating camera status (🔴 **RED** = LIVE On Air on Program PGM, 🟢 **GREEN/EMERALD** = Standby Preview PVW).
+- 🔄 **Front & Back Lens Switching**: Seamlessly toggle between front selfie camera and rear wide/telephoto cameras, with flashlight torch toggle.
+- ⚡ **Low-Latency Hardware-Accelerated WebRTC**: Smooth 720p 30fps video stream with dynamic bitrate adaptation.
+- 🔌 **Two-Way Lifecycle Sync**: Disconnecting on mobile instantly frees the slot on the Director web switcher; removing or kicking a camera from the web console cleanly tears down the mobile stream.
+
+#### 🚀 Mobile App Quick Start:
+```bash
+# Clone the Flutter companion app repository
+git clone https://github.com/miteshviras/Cam-Studio-Flutter.git
+cd Cam-Studio-Flutter
+
+# Install dependencies
+flutter pub get
+
+# Run on your connected phone
+flutter run --release
+```
+
+#### 📶 Connecting Phone to Web Studio:
 1. Ensure both your computer and phone are connected to the same Wi-Fi network or phone mobile hotspot.
-2. Launch the **Cam Studio** app on your phone ([Cam-Studio-Flutter](file:///C:/Users/mitesh/StudioProjects/Cam-Studio-Flutter)).
+2. Open the **Cam Studio** app on your phone.
 3. Tap **Join as Camera**.
-4. The app automatically discovers **CamStudio-Host** (via mDNS `_camstudio._tcp`), or you can tap to scan the host QR code.
-5. Enter the **6-digit Pairing PIN** shown in the Web Studio header.
+4. Tap **Scan QR Code** to scan the code from the Web Studio header, or select the auto-discovered host from the list.
+5. Confirm or enter the **6-digit Pairing PIN** shown in the Web Studio header.
 6. Tap **Join Studio Session** — the phone camera feed immediately pairs into the next available slot (`CAM 1` to `CAM 8`)!
 
 ### Option B: Zero-Install Mobile Browser (`/camera`)
@@ -146,6 +173,12 @@ Only the selected model is loaded into RAM. The first use downloads it into the 
 - Translators: **Argos Translate** works offline and needs a fixed STT language. **OpenRouter** gives better quality and covers more languages, but sends subtitle text to openrouter.ai; set `OPENROUTER_API_KEY` (and optionally `OPENROUTER_MODEL`) in `.env`.
 - Dub engines: **Pocket TTS** runs in real time on an old CPU and speaks en, fr, de, it, es, pt and nl. With no setup it dubs in a stock voice for the language. To clone the recorded voice, accept the terms at huggingface.co/kyutai/pocket-tts and set `HF_TOKEN` in `.env` (the cloning weights are gated). **Chatterbox Multilingual** covers 23 languages, including hi, zh, ja, ko and ar, but needs an NVIDIA GPU (`STT_DEVICE=cuda`) to keep up live.
 - Record a 10 s voice sample on the settings page first. It is stored in the `stt-models` volume. The dub is heard on the monitor only, not in recordings.
+
+### 6. OBS Studio Integration (Browser Source Clean Feed)
+Click **OBS Studio** in the Web Studio header to configure and copy clean Browser Source URLs for OBS Studio:
+- **Master Program Output (`/obs`)**: Frameless 16:9 feed carrying your active live camera, multi-cam compositions (`SOLO`, `PIP`, `SPLIT`, `QUAD`), Visual FX grading, Lower-Thirds, Watermark, Live Subtitles, and switched Program audio.
+- **Individual Camera Slots (`/obs?slot=1` .. `/obs?slot=8`)**: Output any single camera slot as its own OBS Browser Source for multi-scene OBS setups.
+- Supports query options (`?standby=transparent|black|slate`, `?audio=1|0`, `?fx=1|0`, `?cc=1|0`, `?labels=0|1`, `?fit=contain|cover`) and works both on `localhost` and across LAN machines. Keep the CamStudio Director tab open while streaming or recording in OBS Studio.
 
 ---
 

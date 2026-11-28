@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { CameraSlotData, TransitionType } from '@/types/cam-studio';
+import { CameraSlotData, ObsSubtitleState, TransitionType } from '@/types/cam-studio';
 import { LiveSubtitles } from './LiveSubtitles';
 import { isDubbing, useSttSettings } from '@/lib/stt';
 import {
@@ -33,6 +33,7 @@ interface EasyProductionStageProps {
   transitionType: TransitionType;
   onTransitionTypeChange: (type: TransitionType) => void;
   isTransitioning: boolean;
+  onSubtitleSync?: (state: ObsSubtitleState) => void;
 }
 
 export function EasyProductionStage({
@@ -48,6 +49,7 @@ export function EasyProductionStage({
   transitionType,
   onTransitionTypeChange,
   isTransitioning,
+  onSubtitleSync,
 }: EasyProductionStageProps) {
   const pgmVideoRef = useRef<HTMLVideoElement>(null);
   const pvwVideoRef = useRef<HTMLVideoElement>(null);
@@ -298,7 +300,7 @@ export function EasyProductionStage({
               </div>
             )}
 
-            <LiveSubtitles stream={liveSlot?.stream} />
+            <LiveSubtitles stream={liveSlot?.stream} onSubtitleSync={onSubtitleSync} />
 
             {/* Top Overlay Badge */}
             <div className="relative z-10 p-2.5 bg-gradient-to-b from-black/80 via-black/30 to-transparent flex items-center justify-between pointer-events-auto">

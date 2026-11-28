@@ -21,6 +21,7 @@ import {
   Activity,
   Sliders,
   Captions,
+  MonitorPlay,
 } from 'lucide-react';
 
 interface StudioHeaderProps {
@@ -41,6 +42,8 @@ interface StudioHeaderProps {
   onSelectUiMode?: (mode: 'easy' | 'pro') => void;
   onRegenerateOtp: () => void;
   onOpenMobileModal: () => void;
+  onOpenObsModal?: () => void;
+  obsConnectedCount?: number;
   onToggleRecord: () => void;
   onTakeSnapshot?: () => void;
   onToggleSimulator: () => void;
@@ -65,6 +68,8 @@ export function StudioHeader({
   onSelectUiMode,
   onRegenerateOtp,
   onOpenMobileModal,
+  onOpenObsModal,
+  obsConnectedCount = 0,
   onToggleRecord,
   onTakeSnapshot,
   onToggleSimulator,
@@ -296,6 +301,24 @@ export function StudioHeader({
           <QrCode className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Connect Phone</span>
         </button>
+
+        {/* OBS Studio Output Button */}
+        {onOpenObsModal && (
+          <button
+            onClick={onOpenObsModal}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded border transition-all font-mono ${
+              obsConnectedCount > 0
+                ? 'bg-purple-500/20 text-purple-200 border-purple-500/50 shadow-[0_0_12px_rgba(168,85,247,0.25)]'
+                : 'bg-[#161922] hover:bg-[#1d212d] text-[#8a90a2] hover:text-white border-[#262b3a]'
+            }`}
+            title="Connect CamStudio feeds to OBS Studio via Browser Source"
+          >
+            <MonitorPlay className={`w-3.5 h-3.5 ${obsConnectedCount > 0 ? 'text-purple-300' : 'text-purple-400'}`} />
+            <span className="hidden sm:inline">
+              {obsConnectedCount > 0 ? `OBS (${obsConnectedCount})` : 'OBS Studio'}
+            </span>
+          </button>
+        )}
 
         {/* Virtual Test Feeds Simulator */}
         <button

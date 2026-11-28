@@ -1,6 +1,6 @@
 import { createServer } from 'http';
 import { createServer as createHttpsServer } from 'https';
-import { X509Certificate } from 'crypto';
+import { X509Certificate, randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import next from 'next';
@@ -87,6 +87,71 @@ class StudioRoom {
     this.liveCameraId = null;
     this.cameras = new Map(); // cameraId -> { id, slot, name, socket, isLive, isAudioMuted, profile }
     this.directors = new Set(); // WebSocket connections for director web UI
+    this.obsViewers = new Map(); // obsId -> { id, socket, source, connectedAt }
+    this.obsPublisher = null; // Active director socket publishing streams to OBS viewers
+    this.obsProgramState = null; // Latest visual/layout state synced for OBS Browser Sources
+    this.obsSubtitles = null; // Latest live subtitle state synced for OBS Browser Sources
+  }
+
+  getObsViewersSummary() {
+    return Array.from(this.obsViewers.values()).map(v => ({
+      id: v.id,
+      source: v.source,
+      connectedAt: v.connectedAt,
+    }));
+  }
+
+  broadcastObsViewers() {
+    this.broadcastToDirectors({
+      type: 'OBS_VIEWERS_UPDATE',
+      payload: { viewers: this.getObsViewersSummary() },
+    });
+  }
+
+  broadcastToObsViewers(message) {
+    const raw = JSON.stringify(message);
+    for (const viewer of this.obsViewers.values()) {
+      if (viewer.socket && viewer.socket.readyState === WebSocket.OPEN) {
+        try {
+          viewer.socket.send(raw);
+        } catch (_) {}
+      }
+    }
+  }
+
+  sendToObsViewer(obsId, message) {
+    const viewer = this.obsViewers.get(obsId);
+    if (viewer && viewer.socket && viewer.socket.readyState === WebSocket.OPEN) {
+      try {
+        viewer.socket.send(JSON.stringify(message));
+      } catch (_) {}
+    }
+  }
+
+  sendToObsPublisher(message) {
+    const target =
+      this.obsPublisher && this.obsPublisher.readyState === WebSocket.OPEN
+        ? this.obsPublisher
+        : null;
+    if (target) {
+      try {
+        target.send(JSON.stringify(message));
+      } catch (_) {}
+    }
+  }
+
+  electObsPublisher() {
+    if (this.obsPublisher && this.obsPublisher.readyState === WebSocket.OPEN) {
+      return this.obsPublisher;
+    }
+    this.obsPublisher = null;
+    for (const dir of this.directors) {
+      if (dir._isObsPublisher && dir.readyState === WebSocket.OPEN) {
+        this.obsPublisher = dir;
+        break;
+      }
+    }
+    return this.obsPublisher;
   }
 
   generateOtp() {
@@ -136,6 +201,7 @@ class StudioRoom {
       auxPort: this.auxPort || null,
       httpsPort: this.httpsPort || null,
       maxSlots: MAX_CAMERAS,
+      obsViewers: this.getObsViewersSummary(),
     };
   }
 
@@ -263,18 +329,126 @@ const studioRoom = new StudioRoom();
 function setupWebSocketServer(wss) {
   wss.on('connection', (socket, req) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    const isDirector = url.searchParams.get('role') === 'director';
+    const role = url.searchParams.get('role');
 
-    if (isDirector) {
-      handleDirectorConnection(socket);
+    if (role === 'director') {
+      const isObsPublisher = url.searchParams.get('obsPublisher') === '1';
+      handleDirectorConnection(socket, isObsPublisher);
+    } else if (role === 'obs') {
+      const source = url.searchParams.get('source') || 'program';
+      handleObsConnection(socket, source);
     } else {
       handleCameraConnection(socket);
     }
   });
 }
 
-function handleDirectorConnection(socket) {
+function normalizeObsSource(rawSource) {
+  const value = String(rawSource || 'program').trim().toLowerCase();
+  if (value === 'program' || value === 'pgm') return 'program';
+  const match = value.match(/^(?:slot[-_]?|cam[-_]?)?([1-8])$/);
+  if (match) return `slot-${match[1]}`;
+  return 'program';
+}
+
+function handleObsConnection(socket, rawSource) {
+  const obsId = `obs-${randomUUID().slice(0, 8)}`;
+  const source = normalizeObsSource(rawSource);
+
+  studioRoom.obsViewers.set(obsId, {
+    id: obsId,
+    socket,
+    source,
+    connectedAt: Date.now(),
+  });
+
+  const hasPublisher = !!(
+    studioRoom.obsPublisher && studioRoom.obsPublisher.readyState === WebSocket.OPEN
+  );
+
+  socket.send(
+    JSON.stringify({
+      type: 'OBS_INIT',
+      payload: {
+        obsId,
+        source,
+        hostIps: getLocalIps(),
+        directorOnline: hasPublisher,
+        programState: studioRoom.obsProgramState,
+        subtitles: studioRoom.obsSubtitles,
+      },
+    })
+  );
+
+  studioRoom.sendToObsPublisher({
+    type: 'OBS_VIEWER_JOINED',
+    payload: { obsId, source },
+  });
+  studioRoom.broadcastObsViewers();
+
+  socket.on('message', raw => {
+    try {
+      const msg = JSON.parse(raw.toString());
+      switch (msg.type) {
+        case 'OBS_WEBRTC_ANSWER': {
+          const { sdp, sdpType } = msg.payload || {};
+          studioRoom.sendToObsPublisher({
+            type: 'OBS_WEBRTC_ANSWER',
+            payload: { obsId, sdp, sdpType },
+          });
+          break;
+        }
+
+        case 'OBS_ICE_CANDIDATE': {
+          const { candidate, sdpMid, sdpMLineIndex } = msg.payload || {};
+          studioRoom.sendToObsPublisher({
+            type: 'OBS_ICE_CANDIDATE',
+            payload: { obsId, candidate, sdpMid, sdpMLineIndex },
+          });
+          break;
+        }
+
+        case 'OBS_REQUEST_STREAM': {
+          studioRoom.sendToObsPublisher({
+            type: 'OBS_VIEWER_JOINED',
+            payload: { obsId, source },
+          });
+          break;
+        }
+
+        default:
+          break;
+      }
+    } catch (err) {
+      console.error('Error handling OBS viewer message:', err);
+    }
+  });
+
+  const cleanup = () => {
+    if (!studioRoom.obsViewers.has(obsId)) return;
+    studioRoom.obsViewers.delete(obsId);
+    studioRoom.sendToObsPublisher({
+      type: 'OBS_VIEWER_LEFT',
+      payload: { obsId },
+    });
+    studioRoom.broadcastObsViewers();
+  };
+
+  socket.on('close', cleanup);
+  socket.on('error', cleanup);
+}
+
+function handleDirectorConnection(socket, isObsPublisher = false) {
+  socket._isObsPublisher = isObsPublisher;
   studioRoom.directors.add(socket);
+
+  if (isObsPublisher) {
+    studioRoom.obsPublisher = socket;
+    studioRoom.broadcastToObsViewers({
+      type: 'OBS_DIRECTOR_STATUS',
+      payload: { directorOnline: true },
+    });
+  }
 
   // Send full initial state sync to director
   socket.send(
@@ -356,6 +530,42 @@ function handleDirectorConnection(socket) {
           break;
         }
 
+        case 'OBS_WEBRTC_OFFER': {
+          const { targetObsId, sdp, sdpType } = msg.payload || {};
+          studioRoom.sendToObsViewer(targetObsId, {
+            type: 'OBS_WEBRTC_OFFER',
+            payload: { sdp, sdpType },
+          });
+          break;
+        }
+
+        case 'OBS_ICE_CANDIDATE': {
+          const { targetObsId, candidate, sdpMid, sdpMLineIndex } = msg.payload || {};
+          studioRoom.sendToObsViewer(targetObsId, {
+            type: 'OBS_ICE_CANDIDATE',
+            payload: { candidate, sdpMid, sdpMLineIndex },
+          });
+          break;
+        }
+
+        case 'OBS_PROGRAM_STATE': {
+          studioRoom.obsProgramState = msg.payload?.state || null;
+          studioRoom.broadcastToObsViewers({
+            type: 'OBS_PROGRAM_STATE',
+            payload: { state: studioRoom.obsProgramState },
+          });
+          break;
+        }
+
+        case 'OBS_SUBTITLE_STATE': {
+          studioRoom.obsSubtitles = msg.payload || null;
+          studioRoom.broadcastToObsViewers({
+            type: 'OBS_SUBTITLE_STATE',
+            payload: studioRoom.obsSubtitles,
+          });
+          break;
+        }
+
         default:
           break;
       }
@@ -364,13 +574,29 @@ function handleDirectorConnection(socket) {
     }
   });
 
-  socket.on('close', () => {
+  const cleanupDirector = () => {
     studioRoom.directors.delete(socket);
-  });
+    if (studioRoom.obsPublisher === socket) {
+      studioRoom.obsPublisher = null;
+      const promoted = studioRoom.electObsPublisher();
+      if (promoted) {
+        for (const viewer of studioRoom.obsViewers.values()) {
+          studioRoom.sendToObsPublisher({
+            type: 'OBS_VIEWER_JOINED',
+            payload: { obsId: viewer.id, source: viewer.source },
+          });
+        }
+      } else {
+        studioRoom.broadcastToObsViewers({
+          type: 'OBS_DIRECTOR_STATUS',
+          payload: { directorOnline: false },
+        });
+      }
+    }
+  };
 
-  socket.on('error', () => {
-    studioRoom.directors.delete(socket);
-  });
+  socket.on('close', cleanupDirector);
+  socket.on('error', cleanupDirector);
 }
 
 function handleCameraConnection(socket) {
@@ -562,6 +788,8 @@ app.prepare().then(() => {
             connectedCount: studioRoom.cameras.size,
             liveCameraId: studioRoom.liveCameraId,
             cameras: studioRoom.getCamerasSummary(),
+            obsViewersCount: studioRoom.obsViewers.size,
+            obsViewers: studioRoom.getObsViewersSummary(),
           })
         );
         return;
