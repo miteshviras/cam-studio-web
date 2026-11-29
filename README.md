@@ -196,7 +196,7 @@ Only the selected model is loaded into RAM. The first use downloads it into the 
 Click **OBS Studio** in the Web Studio header to configure and copy clean Browser Source URLs for OBS Studio:
 - **Master Program Output (`/obs`)**: Frameless 16:9 feed carrying your active live camera, multi-cam compositions (`SOLO`, `PIP`, `SPLIT`, `QUAD`), Visual FX grading, Lower-Thirds, Watermark, Live Subtitles, and switched Program audio.
 - **Individual Camera Slots (`/obs?slot=1` .. `/obs?slot=8`)**: Output any single camera slot as its own OBS Browser Source for multi-scene OBS setups.
-- Supports query options (`?standby=transparent|black|slate`, `?audio=1|0`, `?fx=1|0`, `?cc=1|0`, `?labels=0|1`, `?fit=contain|cover`) and works both on `localhost` and across LAN machines. Keep the CamStudio Director tab open while streaming or recording in OBS Studio.
+- **Real-Time Live Output Controls**: Toggling **Stream Audio**, **Camera Labels**, **FX & Lower Thirds**, **Live Subtitles (CC)**, **Standby** (`transparent`, `black`, `slate`), or **Framing** (`Fit`, `Fill 16:9`) inside the **OBS Studio** dialog updates all connected OBS Browser Sources in real time without re-pasting URLs. (Optional per-URL query overrides like `?standby=slate&audio=0&lock=1` can still lock an individual source.) Keep the CamStudio Director tab open while streaming or recording in OBS Studio.
 
 ---
 

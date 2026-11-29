@@ -11,7 +11,9 @@ from server import (
     POCKET_STOCK_VOICE,
     RATE,
     Segmenter,
+    _funasr_local_path,
     argos_route,
+    is_stage_cached,
     resample,
     save_voice,
 )
@@ -90,5 +92,70 @@ for bar in (a, b, c, d, e, f):
 
 # Every Pocket language has a stock voice for the no-HF_TOKEN fallback.
 assert POCKET_STOCK_VOICE.keys() == POCKET_LANG.keys()
+
+# Local disk cache detection for FunASR / Whisper / Moonshine.
+with tempfile.TemporaryDirectory() as d:
+    os.environ["MODELSCOPE_CACHE"] = os.path.join(d, "modelscope")
+    os.environ["HF_HOME"] = os.path.join(d, "huggingface")
+    os.environ["XDG_CACHE_HOME"] = d
+    assert _funasr_local_path("iic/SenseVoiceSmall") is None
+    assert not is_stage_cached("stt", ("funasr", "iic/SenseVoiceSmall", ""))
+    sv_dir = os.path.join(os.environ["MODELSCOPE_CACHE"], "models", "iic", "SenseVoiceSmall")
+    os.makedirs(sv_dir)
+    with open(os.path.join(sv_dir, "model.pt"), "wb") as fh:
+        fh.write(b"ok")
+    assert _funasr_local_path("iic/SenseVoiceSmall") == sv_dir
+    assert is_stage_cached("stt", ("funasr", "iic/SenseVoiceSmall", ""))
+
+    assert not is_stage_cached("stt", ("whisper", "tiny", ""))
+    w_snap = os.path.join(os.environ["HF_HOME"], "hub", "models--Systran--faster-whisper-tiny", "snapshots", "main")
+    os.makedirs(w_snap)
+    with open(os.path.join(w_snap, "model.bin"), "wb") as fh:
+        fh.write(b"ok")
+    assert is_stage_cached("stt", ("whisper", "tiny", ""))
+
+    assert not is_stage_cached("stt", ("moonshine", "tiny", "en"))
+    os.makedirs(os.path.join(d, "moonshine_voice", "download.moonshine.ai", "model", "tiny-en"))
+    assert is_stage_cached("stt", ("moonshine", "tiny", "en"))
+
+# Partial -> final caption flow, with a fake engine that "hears" one word per 250 ms of audio.
+import asyncio
+from server import stt_loop
+
+WORDS = "today we are discussing".split()
+
+
+async def captions(chunks):
+    seg, finals, sent, posted = Segmenter(), asyncio.Queue(), [], []
+
+    async def send(m):
+        sent.append(m)
+
+    async def decode(a):
+        return " ".join(WORDS[: a.size // chunk])
+
+    task = asyncio.create_task(stt_loop(seg, finals, decode, send, lambda *p: posted.append(p), every=0.005))
+    for c in chunks:  # same boundary handling as handle()
+        n = seg.count
+        done = seg.feed(c)
+        if seg.count != n:
+            finals.put_nowait((n, done[0] if done else None))
+        await asyncio.sleep(0.03)  # give the partial ticker a turn per chunk
+    await asyncio.sleep(0.05)
+    task.cancel()
+    return sent, posted
+
+
+sent, posted = asyncio.run(captions([silence] * 2 + [speech] * 4 + [silence] * 4))
+partials, final = sent[:-1], sent[-1]
+assert partials and all(m["type"] == "partial" and m["id"] == "utterance-0" for m in partials), sent
+assert [m["revision"] for m in partials] == list(range(1, len(partials) + 1)), sent  # no repeats for unchanged text
+assert final == {"type": "final", "id": "utterance-0", "text": "today we are discussing"}, final
+assert posted == [("utterance-0", "today we are discussing")], posted  # only finals reach translation / TTS
+
+# A click too short to keep, after a partial was shown: an empty final clears the live line, nothing posted.
+sent, posted = asyncio.run(captions([speech[: RATE // 10]] + [silence] * 4))
+assert sent[0]["type"] == "partial" and sent[-1] == {"type": "final", "id": "utterance-0", "text": ""}, sent
+assert posted == []
 
 print("ok")

@@ -153,7 +153,11 @@ export function EasyProductionStage({
                 autoPlay
                 playsInline
                 muted
-                className="absolute inset-0 w-full h-full object-cover bg-black"
+                className={`absolute inset-0 w-full h-full ${
+                  previewSlot.localSource === 'screen' || previewSlot.sourceType === 'screen'
+                    ? 'object-contain'
+                    : 'object-cover'
+                } bg-black`}
               />
             ) : (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#0f1117] to-[#0b0d13] select-none">
@@ -277,7 +281,11 @@ export function EasyProductionStage({
                 autoPlay
                 playsInline
                 muted={isMuted}
-                className="absolute inset-0 w-full h-full object-cover bg-black"
+                className={`absolute inset-0 w-full h-full ${
+                  liveSlot.localSource === 'screen' || liveSlot.sourceType === 'screen'
+                    ? 'object-contain'
+                    : 'object-cover'
+                } bg-black`}
               />
             ) : liveSlot ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#0f1117] to-[#0b0d13] select-none">

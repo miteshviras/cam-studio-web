@@ -7,6 +7,7 @@ import {
   CameraPeerSummary,
   TransitionType,
   MultiCamLayout,
+  MultiviewCommandAction,
   PipPosition,
   VideoFxSettings,
   AutoDirectorConfig,
@@ -16,9 +17,11 @@ import {
 } from '@/types/cam-studio';
 import { AudioMeter } from '@/lib/audio-meter';
 import { createVirtualCameraStream } from '@/lib/virtual-camera';
+import { openScreenShare, screenShareLabel } from '@/lib/screenshare';
 import { openWebcam, WebcamDevice } from '@/lib/webcam';
 import { VisionAnalyzer } from '@/lib/vision-analyzer';
 import { ObsPublisher } from '@/lib/obs-publisher';
+import { useObsSettings } from '@/lib/obs-settings';
 
 const TOTAL_SLOTS = 8;
 
@@ -87,6 +90,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
   });
   const [autoDirectorLog, setAutoDirectorLog] = useState<string | null>(null);
   const [obsViewers, setObsViewers] = useState<ObsViewerSummary[]>([]);
+  const obsSettings = useObsSettings();
 
   // References to preserve instances across re-renders
   const slotsRef = useRef<CameraSlotData[]>(slots);
@@ -192,13 +196,15 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
         multiCamLayout,
       },
       msg => sendMessageRef.current(msg),
-      () =>
-        hostIpsRef.current[0] ||
-        (typeof window !== 'undefined' &&
-        window.location.hostname !== 'localhost' &&
-        window.location.hostname !== '127.0.0.1'
-          ? window.location.hostname
-          : '')
+      () => {
+        const host =
+          typeof window !== 'undefined' &&
+          window.location.hostname !== 'localhost' &&
+          window.location.hostname !== '127.0.0.1'
+            ? window.location.hostname
+            : '';
+        return host || hostIpsRef.current[0] || '';
+      }
     );
     obsPublisherRef.current = publisher;
     return () => {
@@ -218,6 +224,15 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
       previewCameraId,
       multiCamLayout,
     });
+    obsPublisherRef.current?.sendMultiviewTelemetry(
+      slots.map(s => ({
+        slot: s.slot,
+        audioLevel: s.audioLevel || 0,
+        fps: s.fps,
+        resolution: s.resolution,
+        visionScore: s.visionScore,
+      }))
+    );
 
     if (!isWsConnected) return;
 
@@ -229,6 +244,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
       isLive: s.isLive,
       isPreview: s.isPreview,
       localSource: s.localSource,
+      sourceType: s.sourceType,
       hasStream: !!s.stream,
     }));
 
@@ -241,6 +257,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
       videoFx,
       transitionType,
       slots: slotMeta,
+      obsSettings,
     };
 
     const nextKey = JSON.stringify(statePayload);
@@ -262,6 +279,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
     pipPosition,
     videoFx,
     transitionType,
+    obsSettings,
   ]);
 
   // Set audio routing based on live camera
@@ -481,6 +499,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
             isLive: peer.isLive,
             isAudioMuted: peer.isAudioMuted,
             profile: peer.profile,
+            sourceType: peer.sourceType || 'camera',
             isConnected: true,
             stream: existingStream,
             resolution: peer.profile === 'PROGRAM' ? '1280x720' : '640x360',
@@ -555,7 +574,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
           const msg: SignalMessage = JSON.parse(event.data);
           switch (msg.type) {
             case 'DIRECTOR_SYNC': {
-              const { otp, liveCameraId: syncLiveId, cameras, hostIps: syncIps, mainPort: mPort, auxPort: aPort, httpsPort: hPort, obsViewers: syncObsViewers } = msg.payload;
+              const { otp, liveCameraId: syncLiveId, cameras, hostIps: syncIps, mainPort: mPort, auxPort: aPort, httpsPort: hPort, obsViewers: syncObsViewers, streamViewers: syncStreamViewers } = msg.payload;
               if (otp) setOtp(otp);
               if (syncLiveId !== undefined) {
                 setLiveCameraId(syncLiveId);
@@ -571,9 +590,19 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
               applyCameraListRef.current(cameras || []);
               if (Array.isArray(syncObsViewers)) {
                 setObsViewers(syncObsViewers);
-                if (publishObs) {
-                  obsPublisherRef.current?.syncViewers(syncObsViewers);
-                }
+              }
+              const allViewers = Array.isArray(syncStreamViewers)
+                ? syncStreamViewers
+                : syncObsViewers;
+              if (publishObs && Array.isArray(allViewers)) {
+                obsPublisherRef.current?.syncViewers(allViewers);
+              }
+              break;
+            }
+
+            case 'MULTIVIEW_COMMAND': {
+              if (publishObs && msg.payload) {
+                multiviewCommandHandlerRef.current(msg.payload as MultiviewCommandAction);
               }
               break;
             }
@@ -756,7 +785,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
     };
   }, [publishObs]);
 
-  // Actions
+  const multiviewCommandHandlerRef = useRef<(cmd: MultiviewCommandAction) => void>(() => {});
   const takeLive = useCallback(
     (cameraId: string | null) => {
       const currentLive = liveCameraIdRef.current;
@@ -1088,31 +1117,108 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
     );
   }, []);
 
-  // Webcam on this machine → slot. Throws DOMException on permission / busy device (caller shows it).
-  const addWebcamCamera = useCallback(
-    async (slotNumber: number, device: WebcamDevice) => {
-      const stream = await openWebcam(device);
+  // Attach a local capture stream (webcam or screen share) and free the slot if capture ends.
+  const attachCaptureSource = useCallback(
+    (
+      slotNumber: number,
+      id: string,
+      name: string,
+      stream: MediaStream,
+      extra: Partial<CameraSlotData>,
+      defaultResolution: string
+    ) => {
       const video = stream.getVideoTracks()[0];
       const settings = video?.getSettings();
       const stop = () => stream.getTracks().forEach(t => t.stop());
-      attachLocalSource(
-        slotNumber,
-        `webcam-${slotNumber}-${Date.now()}`,
-        device.label || `Webcam ${slotNumber}`,
-        stream,
-        stop,
-        {
-          localSource: 'webcam',
-          deviceId: device.deviceId,
-          resolution: settings?.width ? `${settings.width}x${settings.height}` : '1280x720',
-          fps: Math.round(settings?.frameRate ?? 30),
-        }
-      );
-      // Unplugged webcam frees its slot. (Our own track.stop() does not fire 'ended'.)
+      attachLocalSource(slotNumber, id, name, stream, stop, {
+        resolution: settings?.width ? `${settings.width}x${settings.height}` : defaultResolution,
+        fps: Math.round(settings?.frameRate ?? 30),
+        ...extra,
+      });
+      // Browser "Stop sharing" bar or unplugged webcam frees its slot.
       video?.addEventListener('ended', () => removeVirtualCamera(slotNumber));
     },
     [attachLocalSource, removeVirtualCamera]
   );
+
+  // Webcam on this machine → slot. Throws DOMException on permission / busy device (caller shows it).
+  const addWebcamCamera = useCallback(
+    async (slotNumber: number, device: WebcamDevice) => {
+      const stream = await openWebcam(device);
+      attachCaptureSource(
+        slotNumber,
+        `webcam-${slotNumber}-${Date.now()}`,
+        device.label || `Webcam ${slotNumber}`,
+        stream,
+        {
+          localSource: 'webcam',
+          sourceType: 'camera',
+          deviceId: device.deviceId,
+        },
+        '1280x720'
+      );
+    },
+    [attachCaptureSource]
+  );
+
+  // Screen, window, or browser tab on this machine → slot.
+  const addScreenShareCamera = useCallback(
+    async (slotNumber: number) => {
+      const stream = await openScreenShare();
+      attachCaptureSource(
+        slotNumber,
+        `screen-${slotNumber}-${Date.now()}`,
+        screenShareLabel(stream, slotNumber),
+        stream,
+        {
+          localSource: 'screen',
+          sourceType: 'screen',
+        },
+        '1920x1080'
+      );
+    },
+    [attachCaptureSource]
+  );
+
+  useEffect(() => {
+    multiviewCommandHandlerRef.current = (cmd: MultiviewCommandAction) => {
+      switch (cmd.action) {
+        case 'takeLive':
+          takeLive(cmd.cameraId);
+          break;
+        case 'takePreview':
+          takePreview(cmd.cameraId);
+          break;
+        case 'cut':
+          executeCut();
+          break;
+        case 'autoTake':
+          executeAutoTake();
+          break;
+        case 'rename':
+          renameCamera(cmd.cameraId, cmd.newName);
+          break;
+        case 'kick':
+          kickCamera(cmd.cameraId);
+          break;
+        case 'addVirtual':
+          addVirtualCamera(cmd.slot);
+          break;
+        case 'removeVirtual':
+          removeVirtualCamera(cmd.slot);
+          break;
+      }
+    };
+  }, [
+    takeLive,
+    takePreview,
+    executeCut,
+    executeAutoTake,
+    renameCamera,
+    kickCamera,
+    addVirtualCamera,
+    removeVirtualCamera,
+  ]);
 
   // Release webcams / simulator feeds when the studio page unmounts, so camera lights turn off.
   useEffect(() => {
@@ -1233,6 +1339,7 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
     addVirtualCamera,
     removeVirtualCamera,
     addWebcamCamera,
+    addScreenShareCamera,
     startRecording,
     stopRecording,
     takeSnapshot,

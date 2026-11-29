@@ -41,6 +41,8 @@ export interface AutoDirectorConfig {
   prioritizeClarity: boolean;
 }
 
+export type SourceType = 'camera' | 'screen';
+
 export interface CameraPeerSummary {
   id: string;
   slot: number;
@@ -48,12 +50,14 @@ export interface CameraPeerSummary {
   isLive: boolean;
   isAudioMuted: boolean;
   profile: StreamProfile;
+  sourceType?: SourceType;
 }
 
 export type SignalType =
   | 'JOIN_REQUEST'
   | 'JOIN_RESPONSE'
   | 'RENAME_DEVICE'
+  | 'SOURCE_TYPE_UPDATE'
   | 'WEBRTC_OFFER'
   | 'WEBRTC_ANSWER'
   | 'ICE_CANDIDATE'
@@ -77,9 +81,48 @@ export type SignalType =
   | 'OBS_SUBTITLE_STATE'
   | 'OBS_DIRECTOR_STATUS'
   | 'OBS_REQUEST_STREAM'
+  | 'OBS_STUDIO_META'
+  | 'MULTIVIEW_COMMAND'
   | 'UNKNOWN';
 
+export interface MultiviewSlotTelemetry {
+  slot: number;
+  audioLevel: number;
+  fps?: number;
+  resolution?: string;
+  visionScore?: VisionScore;
+}
+
+export interface MultiviewStudioMeta {
+  otp: string;
+  liveCameraId: string | null;
+  cameras: CameraPeerSummary[];
+  hostIps: string[];
+  mainPort: number;
+  auxPort: number | null;
+  httpsPort: number | null;
+}
+
+export type MultiviewCommandAction =
+  | { action: 'takeLive'; cameraId: string | null }
+  | { action: 'takePreview'; cameraId: string | null }
+  | { action: 'cut' }
+  | { action: 'autoTake' }
+  | { action: 'rename'; cameraId: string; newName: string }
+  | { action: 'kick'; cameraId: string }
+  | { action: 'addVirtual'; slot: number }
+  | { action: 'removeVirtual'; slot: number };
+
 export type ObsStandbyMode = 'black' | 'transparent' | 'slate';
+
+export interface ObsOutputSettings {
+  audio: boolean;
+  labels: boolean;
+  fx: boolean;
+  cc: boolean;
+  fit: 'contain' | 'cover';
+  standby: ObsStandbyMode;
+}
 
 export interface ObsViewerSummary {
   id: string;
@@ -90,6 +133,8 @@ export interface ObsViewerSummary {
 export interface ObsSubtitleLine {
   orig: string;
   tr?: string;
+  id?: string; // caption utterance id; lets a late translation find its line
+  live?: boolean; // still being spoken (partial), text may change
 }
 
 export interface ObsSubtitleState {
@@ -105,7 +150,8 @@ export interface ObsSlotMeta {
   isConnected: boolean;
   isLive: boolean;
   isPreview?: boolean;
-  localSource?: 'simulator' | 'webcam';
+  localSource?: 'simulator' | 'webcam' | 'screen';
+  sourceType?: SourceType;
   hasStream: boolean;
 }
 
@@ -118,6 +164,7 @@ export interface ObsProgramState {
   videoFx: VideoFxSettings;
   transitionType: TransitionType;
   slots: ObsSlotMeta[];
+  obsSettings?: ObsOutputSettings;
 }
 
 export interface SignalMessage {
@@ -135,7 +182,8 @@ export interface CameraSlotData {
   profile: StreamProfile;
   isConnected: boolean;
   isVirtual?: boolean; // local source on this machine (not a networked camera unit)
-  localSource?: 'simulator' | 'webcam';
+  localSource?: 'simulator' | 'webcam' | 'screen';
+  sourceType?: SourceType;
   deviceId?: string; // webcam device id when localSource === 'webcam'
   stream?: MediaStream | null;
   audioLevel?: number; // 0 to 100

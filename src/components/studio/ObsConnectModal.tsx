@@ -2,6 +2,7 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { copyToClipboard } from '@/lib/clipboard';
+import { saveObsSettings, useObsSettings } from '@/lib/obs-settings';
 import {
   CameraSlotData,
   ObsStandbyMode,
@@ -46,25 +47,36 @@ export function ObsConnectModal({
   const lastAnnouncementRef = useRef<string>('');
 
   const [selectedSource, setSelectedSource] = useState<'program' | number>('program');
-  const [hostMode, setHostMode] = useState<'localhost' | 'lan'>('localhost');
-  const [includeAudio, setIncludeAudio] = useState(true);
-  const [includeFx, setIncludeFx] = useState(true);
-  const [includeCc, setIncludeCc] = useState(true);
-  const [showLabels, setShowLabels] = useState(false);
-  const [fit, setFit] = useState<'contain' | 'cover'>('contain');
-  const [standby, setStandby] = useState<ObsStandbyMode>('transparent');
+  const [hostModeOverride, setHostModeOverride] = useState<'localhost' | 'lan' | null>(null);
+  const obsSettings = useObsSettings();
+  const {
+    audio: includeAudio,
+    fx: includeFx,
+    cc: includeCc,
+    labels: showLabels,
+    fit,
+    standby,
+  } = obsSettings;
 
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{ key: string; ok: boolean } | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
 
-  const originSchemeAndPort = useSyncExternalStore(
+  const browserLocation = useSyncExternalStore(
     noopSubscribe,
-    () =>
-      `${window.location.protocol === 'https:' ? 'https:' : 'http:'}//${
-        window.location.port || String(mainPort)
-      }`,
-    () => `http://${mainPort}`
+    () => {
+      const proto = window.location.protocol === 'https:' ? 'https:' : 'http:';
+      const host = window.location.hostname || 'localhost';
+      const port = window.location.port || String(mainPort);
+      return `${proto}|${host}|${port}`;
+    },
+    () => `http:|localhost|${mainPort}`
   );
+
+  const [browserProto, browserHost, browserPort] = browserLocation.split('|');
+  const isLocalhostUrl =
+    browserHost === 'localhost' || browserHost === '127.0.0.1' || browserHost === '::1';
+  const hostMode: 'localhost' | 'lan' =
+    hostModeOverride ?? (isLocalhostUrl ? 'localhost' : 'lan');
 
   // Sync open/close with native modal <dialog>
   useEffect(() => {
@@ -116,29 +128,17 @@ export function ObsConnectModal({
     };
   }, []);
 
-  const primaryIp = hostIps[0] || '127.0.0.1';
+  const primaryIp = !isLocalhostUrl ? browserHost : hostIps[0] || '127.0.0.1';
   const targetOrigin = useMemo(() => {
     const host = hostMode === 'localhost' ? 'localhost' : primaryIp;
-    const [protocol, port] = originSchemeAndPort.split('//');
-    return `${protocol}//${host}:${port}`;
-  }, [hostMode, primaryIp, originSchemeAndPort]);
+    return `${browserProto}//${host}:${browserPort}`;
+  }, [hostMode, primaryIp, browserProto, browserPort]);
 
   const buildObsUrl = (sourceTarget: 'program' | number) => {
-    const params = new URLSearchParams();
-    if (sourceTarget !== 'program') {
-      params.set('slot', String(sourceTarget));
-    }
-    if (!includeAudio) params.set('audio', '0');
     if (sourceTarget === 'program') {
-      if (!includeFx) params.set('fx', '0');
-      if (!includeCc) params.set('cc', '0');
+      return `${targetOrigin}/obs`;
     }
-    if (showLabels) params.set('labels', '1');
-    if (fit === 'cover') params.set('fit', 'cover');
-    if (standby !== 'black') params.set('standby', standby);
-
-    const qs = params.toString();
-    return `${targetOrigin}/obs${qs ? `?${qs}` : ''}`;
+    return `${targetOrigin}/obs?slot=${sourceTarget}`;
   };
 
   const activeUrl = buildObsUrl(selectedSource);
@@ -151,13 +151,18 @@ export function ObsConnectModal({
     if (msg === lastAnnouncementRef.current) msg += '\u00A0';
     lastAnnouncementRef.current = msg;
 
-    setCopiedKey(ok ? key : null);
+    setCopyFeedback({ key, ok });
     setStatusMessage(msg);
 
     copyTimerRef.current = setTimeout(() => {
-      setCopiedKey(null);
+      setCopyFeedback(null);
       setStatusMessage('');
     }, 2000);
+  };
+
+  const handleClose = () => {
+    setHostModeOverride(null);
+    onClose();
   };
 
   return (
@@ -166,7 +171,7 @@ export function ObsConnectModal({
       aria-labelledby={titleId}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
-        onClose();
+        handleClose();
       }}
       {...({ closedby: 'any' } as Record<string, unknown>)}
       className="m-auto w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-[#0f1117] border border-[#262b3a] p-6 text-white shadow-2xl max-h-[90vh] overflow-y-auto"
@@ -247,7 +252,7 @@ export function ObsConnectModal({
             <div className="flex items-center gap-1 bg-[#0b0d13] p-0.5 rounded-lg border border-[#262b3a] text-[11px] font-mono">
               <button
                 type="button"
-                onClick={() => setHostMode('localhost')}
+                onClick={() => setHostModeOverride('localhost')}
                 className={`px-2.5 py-1 rounded transition-all ${
                   hostMode === 'localhost'
                     ? 'bg-[#262b3a] text-white font-bold'
@@ -258,7 +263,7 @@ export function ObsConnectModal({
               </button>
               <button
                 type="button"
-                onClick={() => setHostMode('lan')}
+                onClick={() => setHostModeOverride('lan')}
                 className={`px-2.5 py-1 rounded transition-all ${
                   hostMode === 'lan'
                     ? 'bg-purple-500/25 text-purple-200 font-bold'
@@ -306,7 +311,15 @@ export function ObsConnectModal({
 
           {/* Generated URL Display + Copy */}
           <div className="flex items-center gap-2 p-2.5 rounded-lg bg-[#0b0d13] border border-purple-500/40 font-mono text-xs">
-            <span className="text-purple-200 truncate flex-1 min-w-0 select-all">{activeUrl}</span>
+            <input
+              id="obs-active-url"
+              type="text"
+              readOnly
+              aria-label="OBS Browser Source URL"
+              value={activeUrl}
+              onFocus={e => e.currentTarget.select()}
+              className="text-purple-200 bg-transparent border-0 outline-none flex-1 min-w-0 select-all"
+            />
             <span className="relative flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -315,20 +328,30 @@ export function ObsConnectModal({
                 aria-label="Copy OBS Browser Source URL"
                 className="min-w-8 min-h-8 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold flex items-center gap-1.5 transition-colors"
               >
-                {copiedKey === 'main' ? (
+                {copyFeedback?.key === 'main' && copyFeedback.ok ? (
                   <Check className="w-3.5 h-3.5" aria-hidden="true" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                <span>{copiedKey === 'main' ? 'Copied' : 'Copy URL'}</span>
+                <span>
+                  {copyFeedback?.key === 'main'
+                    ? copyFeedback.ok
+                      ? 'Copied'
+                      : 'Failed'
+                    : 'Copy URL'}
+                </span>
               </button>
               <span
                 role="status"
-                className={`text-[10px] font-mono text-emerald-400 transition-opacity ${
-                  copiedKey === 'main' && statusMessage ? 'opacity-100' : 'opacity-0 pointer-events-none w-0 overflow-hidden'
+                className={`text-[10px] font-mono transition-opacity ${
+                  copyFeedback?.key === 'main' && statusMessage
+                    ? copyFeedback.ok
+                      ? 'opacity-100 text-emerald-400'
+                      : 'opacity-100 text-red-400'
+                    : 'opacity-0 pointer-events-none w-0 overflow-hidden'
                 }`}
               >
-                {copiedKey === 'main' ? statusMessage : ''}
+                {copyFeedback?.key === 'main' ? statusMessage : ''}
               </span>
               <a
                 href={activeUrl}
@@ -343,11 +366,19 @@ export function ObsConnectModal({
             </span>
           </div>
 
-          {/* Output Customization Toggles */}
+          {/* Output Customization Toggles (Live Synced to OBS) */}
+          <div className="flex items-center justify-between text-[11px] font-mono pt-1">
+            <span className="text-[#8a90a2] uppercase tracking-wider font-bold">
+              Live Output Settings
+            </span>
+            <span className="text-emerald-400">
+              Changes apply real-time in OBS
+            </span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
             <button
               type="button"
-              onClick={() => setIncludeAudio(v => !v)}
+              onClick={() => saveObsSettings({ audio: !includeAudio })}
               className={`flex items-center justify-between px-3 py-2 rounded-lg border font-mono transition-all ${
                 includeAudio
                   ? 'bg-[#0b0d13] border-emerald-500/40 text-white'
@@ -369,7 +400,7 @@ export function ObsConnectModal({
 
             <button
               type="button"
-              onClick={() => setShowLabels(v => !v)}
+              onClick={() => saveObsSettings({ labels: !showLabels })}
               className={`flex items-center justify-between px-3 py-2 rounded-lg border font-mono transition-all ${
                 showLabels
                   ? 'bg-[#0b0d13] border-blue-500/40 text-white'
@@ -389,7 +420,7 @@ export function ObsConnectModal({
               <>
                 <button
                   type="button"
-                  onClick={() => setIncludeFx(v => !v)}
+                  onClick={() => saveObsSettings({ fx: !includeFx })}
                   className={`flex items-center justify-between px-3 py-2 rounded-lg border font-mono transition-all ${
                     includeFx
                       ? 'bg-[#0b0d13] border-amber-500/40 text-white'
@@ -407,7 +438,7 @@ export function ObsConnectModal({
 
                 <button
                   type="button"
-                  onClick={() => setIncludeCc(v => !v)}
+                  onClick={() => saveObsSettings({ cc: !includeCc })}
                   className={`flex items-center justify-between px-3 py-2 rounded-lg border font-mono transition-all ${
                     includeCc
                       ? 'bg-[#0b0d13] border-blue-500/40 text-white'
@@ -434,7 +465,7 @@ export function ObsConnectModal({
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => setStandby(mode)}
+                  onClick={() => saveObsSettings({ standby: mode })}
                   className={`px-2 py-1 rounded border capitalize transition-all ${
                     standby === mode
                       ? 'bg-purple-500/20 border-purple-500/50 text-white font-bold'
@@ -452,7 +483,7 @@ export function ObsConnectModal({
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => setFit(mode)}
+                  onClick={() => saveObsSettings({ fit: mode })}
                   className={`px-2 py-1 rounded border capitalize transition-all ${
                     fit === mode
                       ? 'bg-[#262b3a] border-[#3b4358] text-white font-bold'
@@ -478,7 +509,7 @@ export function ObsConnectModal({
             {slots.map(s => {
               const slotUrl = buildObsUrl(s.slot);
               const key = `slot-${s.slot}`;
-              const isCopied = copiedKey === key;
+              const isCopied = copyFeedback?.key === key && copyFeedback.ok;
               return (
                 <div
                   key={s.slot}

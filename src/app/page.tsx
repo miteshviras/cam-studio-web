@@ -1,13 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useStudioDirector } from '@/hooks/useStudioDirector';
 import { StudioHeader } from '@/components/studio/StudioHeader';
 import { EasyProductionStage } from '@/components/studio/EasyProductionStage';
 import { ProgramMonitor } from '@/components/studio/ProgramMonitor';
 import { TransitionConsole } from '@/components/studio/TransitionConsole';
 import { MultiviewGrid } from '@/components/studio/MultiviewGrid';
-import { PopoutWindow } from '@/components/studio/PopoutWindow';
 import { TelemetryDock } from '@/components/studio/TelemetryDock';
 import { MobileConnectModal } from '@/components/studio/MobileConnectModal';
 import { ObsConnectModal } from '@/components/studio/ObsConnectModal';
@@ -57,6 +56,73 @@ export default function StudioHomePage() {
   const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
   const [isObsModalOpen, setIsObsModalOpen] = useState(false);
   const [isMultiviewPoppedOut, setIsMultiviewPoppedOut] = useState(false);
+  const popoutWindowRef = useRef<Window | null>(null);
+
+  const handleClosePopout = useCallback(() => {
+    const win = popoutWindowRef.current;
+    popoutWindowRef.current = null;
+    if (win && !win.closed) {
+      try {
+        win.close();
+      } catch {}
+    }
+    setIsMultiviewPoppedOut(false);
+  }, []);
+
+  const handleOpenPopout = useCallback(() => {
+    const existing = popoutWindowRef.current;
+    if (existing && !existing.closed) {
+      setIsMultiviewPoppedOut(true);
+      try {
+        existing.focus();
+      } catch {}
+      return;
+    }
+
+    const width = 1400;
+    const height = 850;
+    const left = window.screenX + Math.max(0, (window.outerWidth - width) / 2);
+    const top = window.screenY + Math.max(0, (window.outerHeight - height) / 2);
+    const win = window.open(
+      '/multiview',
+      'CamStudio_Multiview_Popout',
+      `width=${width},height=${height},left=${Math.round(left)},top=${Math.round(top)},menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes`
+    );
+
+    if (!win) {
+      alert('Pop-up window was blocked by the browser. Please allow pop-ups for this site to use the separate window feature.');
+      return;
+    }
+
+    popoutWindowRef.current = win;
+    setIsMultiviewPoppedOut(true);
+    try {
+      win.focus();
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!isMultiviewPoppedOut) return;
+    const timer = setInterval(() => {
+      const win = popoutWindowRef.current;
+      if (!win || win.closed) {
+        popoutWindowRef.current = null;
+        setIsMultiviewPoppedOut(false);
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [isMultiviewPoppedOut]);
+
+  useEffect(() => {
+    return () => {
+      const win = popoutWindowRef.current;
+      if (win && !win.closed) {
+        try {
+          win.close();
+        } catch {}
+      }
+    };
+  }, []);
 
   const {
     slots,
@@ -88,6 +154,7 @@ export default function StudioHomePage() {
     addVirtualCamera,
     removeVirtualCamera,
     addWebcamCamera,
+    addScreenShareCamera,
     startRecording,
     stopRecording,
     takeSnapshot,
@@ -273,59 +340,37 @@ export default function StudioHomePage() {
         {/* Multiview Switcher Grid with Filter Tabs & Friendly Camera Cards */}
         <section className="w-full flex-1">
           {isMultiviewPoppedOut ? (
-            <>
-              {/* Separate Floating Window Portal */}
-              <PopoutWindow
-                title="CamStudio — Multiview Source Wall (8 Channels)"
-                onClose={() => setIsMultiviewPoppedOut(false)}
-              >
-                <div className="w-full min-h-screen bg-[#0b0d13] text-[#e2e4ea] p-4 flex flex-col">
-                  <MultiviewGrid
-                    slots={slots}
-                    onTakeLive={takeLive}
-                    onTakePreview={takePreview}
-                    onRename={renameCamera}
-                    onKick={kickCamera}
-                    onAddVirtual={addVirtualCamera}
-                    onRemoveVirtual={removeVirtualCamera}
-                    onAddWebcam={addWebcamCamera}
-                    onOpenMobileModal={() => setIsMobileModalOpen(true)}
-                    isPopout={true}
-                    onRedock={() => setIsMultiviewPoppedOut(false)}
-                  />
-                </div>
-              </PopoutWindow>
-
-              {/* In-page Re-dock Slate Placeholder */}
-              <div className="w-full py-12 px-6 rounded-2xl bg-[#0f1117] border border-dashed border-[#262b3a] flex flex-col items-center justify-center text-center gap-3 shadow-inner">
-                <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400 shadow-lg">
-                  <AppWindow className="w-6 h-6" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-mono font-bold text-white tracking-wide uppercase">
-                    Multiview Popped Out in Separate Window
-                  </h3>
-                  <p className="text-xs text-[#8a90a2] mt-1 max-w-md">
-                    The 8-channel camera matrix is currently floating in an independent monitor window. Ideal for dual-monitor or TV setups.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 mt-2">
-                  <button
-                    onClick={() => setIsMultiviewPoppedOut(false)}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 text-xs font-mono font-bold transition-all shadow-sm"
-                  >
-                    <ArrowDownToLine className="w-3.5 h-3.5" />
-                    <span>Re-dock Multiview Here</span>
-                  </button>
-                  <button
-                    onClick={() => window.open('/multiview', '_blank')}
-                    className="px-3 py-1.5 rounded-lg bg-[#161922] hover:bg-[#262b3a] text-[#8a90a2] hover:text-white border border-[#262b3a] text-xs font-mono transition-all"
-                  >
-                    Open New Tab
-                  </button>
-                </div>
+            /* In-page Re-dock Slate Placeholder */
+            <div className="w-full py-12 px-6 rounded-2xl bg-[#0f1117] border border-dashed border-[#262b3a] flex flex-col items-center justify-center text-center gap-3 shadow-inner">
+              <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400 shadow-lg">
+                <AppWindow className="w-6 h-6" />
               </div>
-            </>
+              <div>
+                <h3 className="text-sm font-mono font-bold text-white tracking-wide uppercase">
+                  Multiview Popped Out in Separate Window
+                </h3>
+                <p className="text-xs text-[#8a90a2] mt-1 max-w-md">
+                  The 8-channel camera matrix is currently floating in an independent monitor window. Ideal for dual-monitor or TV setups.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 mt-2">
+                <button
+                  onClick={handleClosePopout}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 text-xs font-mono font-bold transition-all shadow-sm"
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5" />
+                  <span>Re-dock Multiview Here</span>
+                </button>
+                <a
+                  href="/multiview"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-[#161922] hover:bg-[#262b3a] text-[#8a90a2] hover:text-white border border-[#262b3a] text-xs font-mono transition-all"
+                >
+                  Open New Tab
+                </a>
+              </div>
+            </div>
           ) : (
             <MultiviewGrid
               slots={slots}
@@ -336,9 +381,10 @@ export default function StudioHomePage() {
               onAddVirtual={addVirtualCamera}
               onRemoveVirtual={removeVirtualCamera}
               onAddWebcam={addWebcamCamera}
+              onAddScreen={addScreenShareCamera}
               onOpenMobileModal={() => setIsMobileModalOpen(true)}
-              onPopoutWindow={() => setIsMultiviewPoppedOut(true)}
-              onOpenNewTab={() => window.open('/multiview', '_blank')}
+              onPopoutWindow={handleOpenPopout}
+              newTabHref="/multiview"
             />
           )}
         </section>

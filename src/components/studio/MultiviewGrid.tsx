@@ -6,7 +6,6 @@ import { CameraSlotCard } from './CameraSlotCard';
 import { WebcamDevice } from '@/lib/webcam';
 import {
   LayoutGrid,
-  Plus,
   QrCode,
   AppWindow,
   ExternalLink,
@@ -24,9 +23,10 @@ interface MultiviewGridProps {
   onAddVirtual: (slot: number) => void;
   onRemoveVirtual: (slot: number) => void;
   onAddWebcam?: (slot: number, device: WebcamDevice) => Promise<void>;
+  onAddScreen?: (slot: number) => Promise<void>;
   onOpenMobileModal?: () => void;
   onPopoutWindow?: () => void;
-  onOpenNewTab?: () => void;
+  newTabHref?: string;
   isPopout?: boolean;
   onRedock?: () => void;
 }
@@ -40,9 +40,10 @@ export function MultiviewGrid({
   onAddVirtual,
   onRemoveVirtual,
   onAddWebcam,
+  onAddScreen,
   onOpenMobileModal,
   onPopoutWindow,
-  onOpenNewTab,
+  newTabHref,
   isPopout = false,
   onRedock,
 }: MultiviewGridProps) {
@@ -161,15 +162,17 @@ export function MultiviewGrid({
               )}
 
               {/* Open in New Tab */}
-              {onOpenNewTab && (
-                <button
-                  onClick={onOpenNewTab}
+              {newTabHref && (
+                <a
+                  href={newTabHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   title="Open dedicated Multiview Wall in a new browser tab"
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#161922] hover:bg-[#262b3a] text-[#8a90a2] hover:text-white border border-[#262b3a] hover:border-indigo-500/50 text-xs font-mono transition-all"
                 >
                   <ExternalLink className="w-3.5 h-3.5 text-indigo-400" />
                   <span className="hidden sm:inline">New Tab</span>
-                </button>
+                </a>
               )}
             </>
           )}
@@ -200,6 +203,7 @@ export function MultiviewGrid({
             onAddVirtual={() => onAddVirtual(slot.slot)}
             onRemoveVirtual={() => onRemoveVirtual(slot.slot)}
             onAddWebcam={onAddWebcam && (device => onAddWebcam(slot.slot, device))}
+            onAddScreen={onAddScreen && (() => onAddScreen(slot.slot))}
             usedWebcamIds={usedWebcamIds}
             onOpenQrModal={onOpenMobileModal}
           />

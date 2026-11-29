@@ -1,6 +1,7 @@
 import {
   CameraSlotData,
   MultiCamLayout,
+  MultiviewSlotTelemetry,
   SignalMessage,
 } from '@/types/cam-studio';
 
@@ -29,7 +30,8 @@ interface ObsPeerEntry {
   source: string;
   pc: RTCPeerConnection;
   videoSenders: RTCRtpSender[];
-  audioSender: RTCRtpSender;
+  audioSender: RTCRtpSender | null;
+  dataChannel?: RTCDataChannel;
   lastVideoIds: string[];
   lastAudioId: string;
   clonedAudio?: { sourceId: string; track: MediaStreamTrack };
@@ -109,6 +111,7 @@ export class ObsPublisher {
   private snapshot: ObsPublisherSnapshot;
   private sendMessage: (msg: SignalMessage) => void;
   private getPrimaryIp: () => string;
+  private lastTelemetrySentAt = 0;
 
   constructor(
     initialSnapshot: ObsPublisherSnapshot,
@@ -120,11 +123,11 @@ export class ObsPublisher {
     this.getPrimaryIp = getPrimaryIp;
   }
 
-  private ensurePlaceholders(videoCount: number) {
+  private ensurePlaceholders(videoCount: number, needAudio: boolean) {
     while (this.placeholderVideos.length < videoCount) {
       this.placeholderVideos.push(createPlaceholderVideo());
     }
-    if (!this.placeholderAudio) {
+    if (needAudio && !this.placeholderAudio) {
       this.placeholderAudio = createPlaceholderAudio();
     }
   }
@@ -142,6 +145,16 @@ export class ObsPublisher {
     audioTrack: MediaStreamTrack | null;
   } {
     const { slots, liveCameraId, previewCameraId, multiCamLayout, uiMode } = this.snapshot;
+
+    if (peer.source === 'multiview') {
+      return {
+        videoTracks: Array.from({ length: 8 }, (_, idx) => {
+          const targetSlot = slots.find(s => s.slot === idx + 1) || null;
+          return targetSlot?.stream?.getVideoTracks()[0] ?? null;
+        }),
+        audioTrack: null,
+      };
+    }
 
     if (peer.source === 'program') {
       const liveSlot = liveCameraId ? slots.find(s => s.id === liveCameraId) || null : null;
@@ -225,14 +238,16 @@ export class ObsPublisher {
       }
     }
 
-    const nextAudio = audioTrack ?? this.placeholderAudio?.track ?? null;
-    const nextAudioId = nextAudio?.id ?? 'none';
-    if (peer.lastAudioId !== nextAudioId) {
-      peer.lastAudioId = nextAudioId;
-      try {
-        await peer.audioSender.replaceTrack(nextAudio);
-      } catch (err) {
-        console.warn(`[OBS Publisher ${peer.obsId}] replaceTrack audio failed:`, err);
+    if (peer.audioSender) {
+      const nextAudio = audioTrack ?? this.placeholderAudio?.track ?? null;
+      const nextAudioId = nextAudio?.id ?? 'none';
+      if (peer.lastAudioId !== nextAudioId) {
+        peer.lastAudioId = nextAudioId;
+        try {
+          await peer.audioSender.replaceTrack(nextAudio);
+        } catch (err) {
+          console.warn(`[OBS Publisher ${peer.obsId}] replaceTrack audio failed:`, err);
+        }
       }
     }
   }
@@ -245,7 +260,11 @@ export class ObsPublisher {
         if (!params.encodings || params.encodings.length === 0) {
           params.encodings = [{}];
         }
-        params.encodings[0].maxBitrate = i === 0 ? 4_000_000 : 1_500_000;
+        if (peer.source === 'multiview') {
+          params.encodings[0].maxBitrate = 1_500_000;
+        } else {
+          params.encodings[0].maxBitrate = i === 0 ? 4_000_000 : 1_500_000;
+        }
         await sender.setParameters(params);
       } catch {
         // Ignore if browser rejects parameter mutation on a given track state.
@@ -257,13 +276,26 @@ export class ObsPublisher {
     // Tear down stale entry if re-requested
     this.handleViewerLeft(obsId);
 
-    const videoCount = source === 'program' ? 4 : 1;
-    this.ensurePlaceholders(videoCount);
+    const videoCount = source === 'multiview' ? 8 : source === 'program' ? 4 : 1;
+    const includeAudio = source !== 'multiview';
+    this.ensurePlaceholders(videoCount, includeAudio);
 
     const pc = new RTCPeerConnection({
       iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
       bundlePolicy: 'max-bundle',
     });
+
+    let dataChannel: RTCDataChannel | undefined;
+    if (source === 'multiview') {
+      try {
+        dataChannel = pc.createDataChannel('multiview-telemetry', {
+          ordered: false,
+          maxRetransmits: 0,
+        });
+      } catch {
+        // DataChannel telemetry is optional.
+      }
+    }
 
     const videoSenders: RTCRtpSender[] = [];
     for (let i = 0; i < videoCount; i++) {
@@ -275,20 +307,25 @@ export class ObsPublisher {
       videoSenders.push(transceiver.sender);
     }
 
-    const audioPlaceholder = this.placeholderAudio;
-    const audioTransceiver = audioPlaceholder?.track
-      ? pc.addTransceiver(audioPlaceholder.track, {
-          direction: 'sendonly',
-          streams: [audioPlaceholder.stream],
-        })
-      : pc.addTransceiver('audio', { direction: 'sendonly' });
+    let audioSender: RTCRtpSender | null = null;
+    if (includeAudio) {
+      const audioPlaceholder = this.placeholderAudio;
+      const audioTransceiver = audioPlaceholder?.track
+        ? pc.addTransceiver(audioPlaceholder.track, {
+            direction: 'sendonly',
+            streams: [audioPlaceholder.stream],
+          })
+        : pc.addTransceiver('audio', { direction: 'sendonly' });
+      audioSender = audioTransceiver.sender;
+    }
 
     const entry: ObsPeerEntry = {
       obsId,
       source,
       pc,
       videoSenders,
-      audioSender: audioTransceiver.sender,
+      audioSender,
+      dataChannel,
       lastVideoIds: new Array(videoCount).fill(''),
       lastAudioId: '',
       remoteDescSet: false,
@@ -387,10 +424,33 @@ export class ObsPublisher {
     if (!entry) return;
     entry.clonedAudio?.track.stop();
     try {
+      entry.dataChannel?.close();
+    } catch {}
+    try {
       entry.pc.close();
     } catch {}
     this.peers.delete(obsId);
     this.releasePlaceholdersIfIdle();
+  }
+
+  sendMultiviewTelemetry(slots: MultiviewSlotTelemetry[]) {
+    const now = Date.now();
+    if (now - this.lastTelemetrySentAt < 120) return;
+
+    let serialized: string | null = null;
+    for (const peer of this.peers.values()) {
+      if (peer.source === 'multiview' && peer.dataChannel?.readyState === 'open') {
+        if (!serialized) {
+          serialized = JSON.stringify({ slots });
+        }
+        try {
+          peer.dataChannel.send(serialized);
+        } catch {}
+      }
+    }
+    if (serialized) {
+      this.lastTelemetrySentAt = now;
+    }
   }
 
   syncViewers(viewers: { id: string; source: string }[]) {

@@ -94,11 +94,40 @@ class StudioRoom {
   }
 
   getObsViewersSummary() {
+    return Array.from(this.obsViewers.values())
+      .filter(v => v.source !== 'multiview')
+      .map(v => ({
+        id: v.id,
+        source: v.source,
+        connectedAt: v.connectedAt,
+      }));
+  }
+
+  getAllStreamViewersSummary() {
     return Array.from(this.obsViewers.values()).map(v => ({
       id: v.id,
       source: v.source,
       connectedAt: v.connectedAt,
     }));
+  }
+
+  getStudioMetaPayload() {
+    return {
+      otp: this.otp,
+      liveCameraId: this.liveCameraId,
+      cameras: this.getCamerasSummary(),
+      hostIps: getLocalIps(),
+      mainPort: MAIN_PORT,
+      auxPort: this.auxPort || null,
+      httpsPort: this.httpsPort || null,
+    };
+  }
+
+  broadcastStudioMeta() {
+    this.broadcastToObsViewers({
+      type: 'OBS_STUDIO_META',
+      payload: this.getStudioMetaPayload(),
+    });
   }
 
   broadcastObsViewers() {
@@ -154,6 +183,24 @@ class StudioRoom {
     return this.obsPublisher;
   }
 
+  getPrimaryDirector() {
+    const pub = this.electObsPublisher();
+    if (pub) return pub;
+    for (const dir of this.directors) {
+      if (dir.readyState === WebSocket.OPEN) return dir;
+    }
+    return null;
+  }
+
+  sendToPrimaryDirector(message) {
+    const target = this.getPrimaryDirector();
+    if (target && target.readyState === WebSocket.OPEN) {
+      try {
+        target.send(JSON.stringify(message));
+      } catch (_) {}
+    }
+  }
+
   generateOtp() {
     return Math.floor(100000 + Math.random() * 900000).toString();
   }
@@ -164,6 +211,7 @@ class StudioRoom {
       type: 'DIRECTOR_SYNC',
       payload: this.getSyncPayload(),
     });
+    this.broadcastStudioMeta();
     return this.otp;
   }
 
@@ -187,6 +235,7 @@ class StudioRoom {
         isLive: c.isLive,
         isAudioMuted: c.isAudioMuted,
         profile: c.profile,
+        sourceType: c.sourceType || 'camera',
       }))
       .sort((a, b) => a.slot - b.slot);
   }
@@ -202,6 +251,7 @@ class StudioRoom {
       httpsPort: this.httpsPort || null,
       maxSlots: MAX_CAMERAS,
       obsViewers: this.getObsViewersSummary(),
+      streamViewers: this.getAllStreamViewersSummary(),
     };
   }
 
@@ -235,6 +285,7 @@ class StudioRoom {
     };
     this.broadcastToCameras(message);
     this.broadcastToDirectors(message);
+    this.broadcastStudioMeta();
   }
 
   setLiveCamera(cameraId) {
@@ -345,10 +396,31 @@ function setupWebSocketServer(wss) {
 
 function normalizeObsSource(rawSource) {
   const value = String(rawSource || 'program').trim().toLowerCase();
+  if (value === 'multiview' || value === 'mv') return 'multiview';
   if (value === 'program' || value === 'pgm') return 'program';
   const match = value.match(/^(?:slot[-_]?|cam[-_]?)?([1-8])$/);
   if (match) return `slot-${match[1]}`;
   return 'program';
+}
+
+function kickCameraSocket(cameraId) {
+  const cam = studioRoom.cameras.get(cameraId);
+  if (cam && cam.socket) {
+    try {
+      cam.socket.send(
+        JSON.stringify({
+          type: 'DISCONNECT',
+          payload: { reason: 'Kicked by director' },
+        })
+      );
+    } catch (_) {}
+    setTimeout(() => {
+      try {
+        cam.socket.close();
+      } catch (_) {}
+    }, 100);
+  }
+  studioRoom.removeCamera(cameraId);
 }
 
 function handleObsConnection(socket, rawSource) {
@@ -372,10 +444,10 @@ function handleObsConnection(socket, rawSource) {
       payload: {
         obsId,
         source,
-        hostIps: getLocalIps(),
         directorOnline: hasPublisher,
         programState: studioRoom.obsProgramState,
         subtitles: studioRoom.obsSubtitles,
+        ...studioRoom.getStudioMetaPayload(),
       },
     })
   );
@@ -384,7 +456,9 @@ function handleObsConnection(socket, rawSource) {
     type: 'OBS_VIEWER_JOINED',
     payload: { obsId, source },
   });
-  studioRoom.broadcastObsViewers();
+  if (source !== 'multiview') {
+    studioRoom.broadcastObsViewers();
+  }
 
   socket.on('message', raw => {
     try {
@@ -416,6 +490,27 @@ function handleObsConnection(socket, rawSource) {
           break;
         }
 
+        case 'MULTIVIEW_COMMAND': {
+          const cmd = msg.payload || {};
+          if (studioRoom.obsPublisher && studioRoom.obsPublisher.readyState === WebSocket.OPEN) {
+            studioRoom.sendToObsPublisher({
+              type: 'MULTIVIEW_COMMAND',
+              payload: cmd,
+            });
+          } else {
+            // Standalone fallback if Master Switcher tab is temporarily offline
+            if (cmd.action === 'takeLive') {
+              const target = studioRoom.liveCameraId === cmd.cameraId ? null : cmd.cameraId || null;
+              studioRoom.setLiveCamera(target);
+            } else if (cmd.action === 'rename' && cmd.cameraId && cmd.newName) {
+              studioRoom.renameCamera(cmd.cameraId, cmd.newName);
+            } else if (cmd.action === 'kick' && cmd.cameraId) {
+              kickCameraSocket(cmd.cameraId);
+            }
+          }
+          break;
+        }
+
         default:
           break;
       }
@@ -431,7 +526,9 @@ function handleObsConnection(socket, rawSource) {
       type: 'OBS_VIEWER_LEFT',
       payload: { obsId },
     });
-    studioRoom.broadcastObsViewers();
+    if (source !== 'multiview') {
+      studioRoom.broadcastObsViewers();
+    }
   };
 
   socket.on('close', cleanup);
@@ -505,23 +602,7 @@ function handleDirectorConnection(socket, isObsPublisher = false) {
 
         case 'DIRECTOR_KICK': {
           const { cameraId } = msg.payload;
-          const cam = studioRoom.cameras.get(cameraId);
-          if (cam && cam.socket) {
-            try {
-              cam.socket.send(
-                JSON.stringify({
-                  type: 'DISCONNECT',
-                  payload: { reason: 'Kicked by director' },
-                })
-              );
-            } catch (_) {}
-            setTimeout(() => {
-              try {
-                cam.socket.close();
-              } catch (_) {}
-            }, 100);
-          }
-          studioRoom.removeCamera(cameraId);
+          kickCameraSocket(cameraId);
           break;
         }
 
@@ -607,7 +688,12 @@ function handleCameraConnection(socket) {
       const msg = JSON.parse(raw.toString());
       switch (msg.type) {
         case 'JOIN_REQUEST': {
-          const { otp = '', deviceId = '', deviceName = 'Camera' } = msg.payload || {};
+          const {
+            otp = '',
+            deviceId = '',
+            deviceName = 'Camera',
+            sourceType = 'camera',
+          } = msg.payload || {};
 
           // 1. Validate OTP
           if (otp.toString().trim() !== studioRoom.otp.trim()) {
@@ -665,6 +751,7 @@ function handleCameraConnection(socket) {
           // 4. Register Camera
           registeredCameraId = deviceId;
           const camName = deviceName.trim() ? deviceName.trim() : `CAM ${assignedSlot}`;
+          const normalizedSourceType = sourceType === 'screen' ? 'screen' : 'camera';
 
           studioRoom.cameras.set(deviceId, {
             id: deviceId,
@@ -674,6 +761,7 @@ function handleCameraConnection(socket) {
             isLive: false,
             isAudioMuted: true,
             profile: 'PREVIEW',
+            sourceType: normalizedSourceType,
           });
 
           // 5. Send Success Response to Camera
@@ -719,11 +807,21 @@ function handleCameraConnection(socket) {
           break;
         }
 
+        case 'SOURCE_TYPE_UPDATE': {
+          const { cameraId, sourceType } = msg.payload || {};
+          const cam = studioRoom.cameras.get(cameraId || registeredCameraId);
+          if (cam) {
+            cam.sourceType = sourceType === 'screen' ? 'screen' : 'camera';
+            studioRoom.broadcastCameraList();
+          }
+          break;
+        }
+
         case 'WEBRTC_OFFER': {
           const { fromId, sdp, sdpType } = msg.payload || {};
           console.log(`[Server] Relaying WEBRTC_OFFER from camera ${fromId}`);
-          // Relay offer to director(s) so director web browser can establish WebRTC peer connection
-          studioRoom.broadcastToDirectors({
+          // Route to the single active primary director so secondary tabs never send duplicate answers.
+          studioRoom.sendToPrimaryDirector({
             type: 'WEBRTC_OFFER',
             payload: { fromId, sdp, sdpType },
           });
@@ -732,7 +830,7 @@ function handleCameraConnection(socket) {
 
         case 'ICE_CANDIDATE': {
           const { fromId, candidate, sdpMid, sdpMLineIndex } = msg.payload || {};
-          studioRoom.broadcastToDirectors({
+          studioRoom.sendToPrimaryDirector({
             type: 'ICE_CANDIDATE',
             payload: { fromId, candidate, sdpMid, sdpMLineIndex },
           });

@@ -5,9 +5,14 @@ The studio proxies browser audio here over WebSocket:
                  [&target=es&translator=argos|openrouter&dub=pocket|chatterbox]
 Client sends binary mono float32 PCM; server replies with JSON:
   {"type": "status"|"error", "message": ...} | {"type": "progress", "message", "done", "total"} (download bytes)
-  | {"type": "ready"} | {"type": "final", "text": ...}
-  | {"type": "translation", "text": ...} | {"type": "audio", "rate": 24000} followed by one binary
-  float32 PCM frame of dubbed speech.
+  | {"type": "ready"}
+  | {"type": "partial", "id": "utterance-7", "revision": 3, "text": ...}
+      the line still being spoken; each revision replaces the previous one for that id (may correct words)
+  | {"type": "final", "id": "utterance-7", "text": ...}
+      that line is done: replaces its partials. text "" = drop the live line (noise, nothing said)
+  | {"type": "translation", "id": "utterance-7", "text": ...}   of a final, never of a partial
+  | {"type": "audio", "rate": 24000} followed by one binary float32 PCM frame of dubbed speech (finals only).
+Caption ids are unique per connection only.
 Voice sample upload: ?mode=voice&rate=16000, binary PCM, then the text message "save" -> {"type": "saved"}.
 """
 import asyncio
@@ -22,6 +27,10 @@ import numpy as np
 import tqdm.std
 from websockets.exceptions import ConnectionClosed
 
+if not os.environ.get("HF_TOKEN", "").strip():
+    # compose sets HF_TOKEN="" when unset; Chatterbox passes that on and Hugging Face rejects "Bearer ".
+    os.environ.pop("HF_TOKEN", None)
+
 RATE = 16000
 DEVICE = os.environ.get("STT_DEVICE", "cpu")  # "cuda" also needs a CUDA-enabled image
 PORT = int(os.environ.get("STT_PORT", "8765"))
@@ -35,9 +44,90 @@ POCKET_LANG = {"en": "english", "fr": "french", "de": "german", "pt": "portugues
 POCKET_STOCK_VOICE = {"en": "alba", "fr": "estelle", "de": "juergen", "pt": "rafael",
                       "it": "giovanni", "es": "lola", "nl": "daan"}
 
-# ponytail: one global lock, so STT, translation and TTS run one at a time; split per kind if CPU allows.
-_lock = threading.Lock()
+PARTIAL_S = 0.4  # how often the utterance in progress is re-decoded into a partial caption
 _loaded = {}  # kind ("stt" | "mt" | "tts") -> (key, fn); one model of each kind in RAM
+
+
+def _funasr_local_path(model):
+    """Return the cached ModelScope directory for `model` if already downloaded, else None."""
+    if os.path.isdir(model) and os.path.exists(os.path.join(model, "model.pt")):
+        return model
+    cache_root = os.environ.get("MODELSCOPE_CACHE", "/models/modelscope")
+    candidates = [
+        os.path.join(cache_root, "models", model),
+        os.path.join(cache_root, "models", model.replace("/", "--"), "snapshots", "master"),
+        os.path.join(cache_root, "hub", model),
+    ]
+    for path in candidates:
+        if os.path.isdir(path) and os.path.exists(os.path.join(path, "model.pt")):
+            return path
+    return None
+
+
+def _whisper_cached(model):
+    if os.path.isdir(model):
+        return True
+    hub_dir = os.path.join(os.environ.get("HF_HOME", "/models/huggingface"), "hub")
+    repo_dir = os.path.join(hub_dir, f"models--Systran--faster-whisper-{model}")
+    snap_dir = os.path.join(repo_dir, "snapshots")
+    return os.path.isdir(snap_dir) and bool(os.listdir(snap_dir))
+
+
+def _moonshine_cached(model, language):
+    lang = language or "en"
+    base = os.path.join(
+        os.environ.get("XDG_CACHE_HOME", "/models"),
+        "moonshine_voice",
+        "download.moonshine.ai",
+        "model",
+    )
+    if not os.path.isdir(base):
+        return False
+    prefix = f"{model}-{lang}"
+    return any(d == prefix or d.startswith(f"{prefix}-") for d in os.listdir(base))
+
+
+def _hf_prefix_cached(prefix):
+    hub_dir = os.path.join(os.environ.get("HF_HOME", "/models/huggingface"), "hub")
+    if not os.path.isdir(hub_dir):
+        return False
+    for name in os.listdir(hub_dir):
+        if name.startswith(prefix):
+            snaps = os.path.join(hub_dir, name, "snapshots")
+            if os.path.isdir(snaps) and os.listdir(snaps):
+                return True
+    return False
+
+
+def is_stage_cached(kind, key):
+    """True when the model files for `(kind, key)` are already present on disk."""
+    try:
+        if kind == "stt":
+            engine, model, language = key
+            if engine == "funasr":
+                return _funasr_local_path(model) is not None
+            if engine == "whisper":
+                return _whisper_cached(model)
+            if engine == "moonshine":
+                return _moonshine_cached(model, language)
+        elif kind == "mt":
+            translator, src, tgt = key
+            if translator == "openrouter":
+                return True
+            if translator == "argos" and src:
+                import argostranslate.package as pkg
+                installed = {(p.from_code, p.to_code) for p in pkg.get_installed_packages()}
+                argos_route(src, tgt, installed)
+                return True
+        elif kind == "tts":
+            engine = key[0]
+            if engine == "pocket":
+                return _hf_prefix_cached("models--kyutai--pocket-tts")
+            if engine == "chatterbox":
+                return _hf_prefix_cached("models--ResembleAI--chatterbox")
+    except Exception:
+        return False
+    return False
 
 
 def _load_stt(engine, model, language):
@@ -50,15 +140,21 @@ def _load_stt(engine, model, language):
         except ValueError:  # that size isn't published for this language: use its default
             path, arch = get_model_for_language(lang)
         t = Transcriber(path, arch, options={"max_tokens_per_second": "13.0"} if lang in NON_LATIN else {})
-        return lambda a: " ".join(line.text for line in t.transcribe_without_streaming(a.tolist(), RATE).lines)
+        return lambda a, _lang="": " ".join(
+            line.text for line in t.transcribe_without_streaming(a.tolist(), RATE).lines
+        )
 
     if engine == "whisper":
         from faster_whisper import WhisperModel
 
-        m = WhisperModel(model, device=DEVICE, compute_type="float16" if DEVICE == "cuda" else "int8")
+        compute = "float16" if DEVICE == "cuda" else "int8"
+        try:
+            m = WhisperModel(model, device=DEVICE, compute_type=compute, local_files_only=True)
+        except Exception:
+            m = WhisperModel(model, device=DEVICE, compute_type=compute)
 
-        def run(a):
-            segments, _ = m.transcribe(a, language=language or None, beam_size=1, vad_filter=True)
+        def run(a, lang=""):
+            segments, _ = m.transcribe(a, language=lang or None, beam_size=1, vad_filter=True)
             return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6)
 
         return run
@@ -67,9 +163,10 @@ def _load_stt(engine, model, language):
         from funasr import AutoModel
         from funasr.utils.postprocess_utils import rich_transcription_postprocess
 
-        m = AutoModel(model=model, device=DEVICE, disable_update=True)
-        return lambda a: rich_transcription_postprocess(
-            m.generate(input=a, cache={}, language=language or "auto", use_itn=True)[0]["text"]
+        source = _funasr_local_path(model) or model
+        m = AutoModel(model=source, device=DEVICE, disable_update=True)
+        return lambda a, lang="": rich_transcription_postprocess(
+            m.generate(input=a, cache={}, language=lang or "auto", use_itn=True)[0]["text"]
         )
 
     raise ValueError(f"unknown engine {engine!r}")
@@ -174,9 +271,12 @@ def _load_tts(engine, tgt):
 
 
 LOADERS = {"stt": _load_stt, "mt": _load_mt, "tts": _load_tts}
+# One lock per kind: STT keeps decoding partials while translation or TTS run in their own threads.
+# Each model object is still used by one thread at a time (none of the engines are thread-safe).
+_locks = {kind: threading.Lock() for kind in LOADERS}
 
 
-def _model(kind, key):  # caller holds _lock
+def _model(kind, key):  # caller holds _locks[kind]
     # ponytail: one model per kind; two tabs on different settings will reload back and forth.
     if _loaded.get(kind, (None,))[0] != key:
         _loaded.pop(kind, None)  # drop the old model before loading the next one
@@ -220,7 +320,7 @@ def download_progress():
 
 
 def warm(kind, key):
-    with _lock:
+    with _locks[kind]:
         _bars.clear()
         try:
             _model(kind, key)
@@ -243,9 +343,9 @@ async def load(kind, key, name, send):
     job.result()  # re-raise a load error
 
 
-def run(kind, key, x):
-    with _lock:
-        return _model(kind, key)(x)
+def run(kind, key, *args):
+    with _locks[kind]:
+        return _model(kind, key)(*args)
 
 
 def resample(x, rate):
@@ -270,7 +370,13 @@ def save_voice(path, audio):
 
 
 class Segmenter:
-    """RMS voice gate: emits an utterance after `silence_s` of quiet, or at `max_s`."""
+    """RMS voice gate: emits an utterance after `silence_s` of quiet, or at `max_s`.
+
+    It only decides utterance boundaries. `pending()` exposes the utterance still being spoken
+    (the rolling buffer) so partial captions can be decoded before the boundary arrives.
+    `count` is the index of the current utterance; it goes up on every boundary, including
+    utterances dropped as too short, so callers can tell "ended" from "still talking".
+    """
 
     # ponytail: energy gate, not a neural VAD. Noisy rooms need a higher threshold (Settings slider);
     # swap in silero-vad if that isn't enough. Cutting at max_s can split a word.
@@ -278,6 +384,11 @@ class Segmenter:
         self.threshold = threshold
         self.silence, self.max, self.min = int(silence_s * RATE), int(max_s * RATE), int(min_s * RATE)
         self.buf, self.quiet, self.prev = [], 0, None
+        self.count = 0
+
+    def pending(self):
+        """Audio of the utterance in progress (pre-roll included), or None between utterances."""
+        return np.concatenate(self.buf) if self.buf else None
 
     def feed(self, chunk):
         loud = chunk.size > 0 and float(np.sqrt(np.mean(chunk * chunk))) > self.threshold
@@ -293,6 +404,7 @@ class Segmenter:
             return []
         audio, speech = np.concatenate(self.buf), total - self.quiet
         self.buf, self.quiet, self.prev = [], 0, None
+        self.count += 1
         return [audio] if speech >= self.min else []
 
 
@@ -322,10 +434,11 @@ async def handle(ws):
         await ws.send(json.dumps(msg))
 
     engine, language, target = arg("engine", "moonshine"), arg("language"), arg("target")
-    stt_key = (engine, arg("model") or DEFAULT_MODEL.get(engine, ""), language)
+    model_name = arg("model") or DEFAULT_MODEL.get(engine, "")
+    stt_key = (engine, model_name, (language or "en") if engine == "moonshine" else "")
     mt_key = (arg("translator", "argos"), language, target) if target and target != language else None
     tts_key = (arg("dub"), target) if target and arg("dub") else None
-    stages = [("stt", stt_key, f"{engine} {stt_key[1]}")]
+    stages = [("stt", stt_key, f"{engine} {model_name}")]
     if mt_key:
         stages.append(("mt", mt_key, f"{mt_key[0]} translator"))
     if tts_key:
@@ -333,58 +446,157 @@ async def handle(ws):
     name = engine
     try:
         rate = int(arg("rate", str(RATE)))
-        if arg("mode") == "voice":
+        mode = arg("mode")
+        if mode == "voice":
             await record_voice(ws, rate, send)
+            return
+        if mode == "status":
+            stage_info = []
+            for kind, key, stage_name in stages:
+                in_ram = _loaded.get(kind, (None,))[0] == key
+                on_disk = in_ram or is_stage_cached(kind, key)
+                stage_info.append({"kind": kind, "name": stage_name, "loaded": in_ram, "cached": on_disk})
+            await send({
+                "type": "status_info",
+                "loaded": all(s["loaded"] for s in stage_info),
+                "cached": all(s["cached"] for s in stage_info),
+                "stages": stage_info,
+            })
             return
         seg = Segmenter(float(arg("threshold", "0.01")))
         for kind, key, name in stages:
-            await send({"type": "status", "message": f"Loading {name} (first run downloads the model)…"})
+            if _loaded.get(kind, (None,))[0] == key:
+                continue
+            if is_stage_cached(kind, key):
+                await send({"type": "status", "message": f"Loading {name} from local cache…"})
+            else:
+                await send({"type": "status", "message": f"Downloading {name} (first run only; saved to /models)…"})
             await load(kind, key, name, send)
+        await send({"type": "ready"})
     except ConnectionClosed:
         return
     except Exception as e:
-        await send({"type": "error", "message": f"{name}: {e}"})
+        try:
+            await send({"type": "error", "message": f"{name}: {e}"})
+        except ConnectionClosed:
+            pass
         return
-    await send({"type": "ready"})
 
-    queue = asyncio.Queue()
+    # Three workers joined by queues, so STT never waits on translation or TTS:
+    #   receive loop --finals--> stt_loop --post()--> mt_worker --tts_q--> tts_worker
+    # ponytail: unbounded queues; if the CPU can't keep up, finals and dub lag (partials are skipped,
+    # not queued). Pick smaller models or turn the dub off.
+    finals = asyncio.Queue()
+    mt_q = asyncio.Queue() if mt_key else None
+    tts_q = asyncio.Queue() if tts_key else None
 
-    async def worker():
-        # ponytail: unbounded queue, one utterance at a time; if the CPU can't keep up, subtitles
-        # and dub lag. Pick smaller models or turn the dub off.
+    def post(cid, text):  # hand a final line to translation, or straight to TTS (target == language)
+        if mt_q:
+            mt_q.put_nowait((cid, text))
+        elif tts_q:
+            tts_q.put_nowait((cid, text))
+
+    async def mt_worker():  # finals only
         while True:
-            audio = await queue.get()
-            stage = engine
+            cid, text = await mt_q.get()
             try:
-                text = (await asyncio.to_thread(run, "stt", stt_key, audio)).strip()
+                text = (await asyncio.to_thread(run, "mt", mt_key, text)).strip()
                 if not text:
                     continue
-                await send({"type": "final", "text": text})
-                if mt_key:
-                    stage = mt_key[0]
-                    text = (await asyncio.to_thread(run, "mt", mt_key, text)).strip()
-                    if text:
-                        await send({"type": "translation", "text": text})
-                if tts_key and text:
-                    stage = tts_key[0]
-                    pcm, sr = await asyncio.to_thread(run, "tts", tts_key, text)
-                    await send({"type": "audio", "rate": sr})
-                    await ws.send(pcm.tobytes())
+                await send({"type": "translation", "id": cid, "text": text})
+                if tts_q:
+                    tts_q.put_nowait((cid, text))
             except ConnectionClosed:
                 return
             except Exception as e:
-                await send({"type": "error", "message": f"{stage}: {e}"})
+                await send({"type": "error", "message": f"{mt_key[0]}: {e}"})
 
-    task = asyncio.create_task(worker())
+    async def tts_worker():  # finals only (translated when a translator is on)
+        while True:
+            _, text = await tts_q.get()
+            try:
+                pcm, sr = await asyncio.to_thread(run, "tts", tts_key, text)
+                await send({"type": "audio", "rate": sr})
+                await ws.send(pcm.tobytes())
+            except ConnectionClosed:
+                return
+            except Exception as e:
+                await send({"type": "error", "message": f"{tts_key[0]}: {e}"})
+
+    async def decode(audio):
+        return await asyncio.to_thread(run, "stt", stt_key, audio, language)
+
+    tasks = [asyncio.create_task(stt_loop(seg, finals, decode, send, post, engine))]
+    tasks += [asyncio.create_task(w()) for q, w in ((mt_q, mt_worker), (tts_q, tts_worker)) if q]
     try:
         async for msg in ws:
             if isinstance(msg, bytes):
-                for audio in seg.feed(resample(np.frombuffer(msg, np.float32), rate)):
-                    queue.put_nowait(audio)
+                n = seg.count
+                done = seg.feed(resample(np.frombuffer(msg, np.float32), rate))
+                if seg.count != n:  # utterance n ended; None = too short, dropped
+                    finals.put_nowait((n, done[0] if done else None))
     except ConnectionClosed:
         pass  # client went away (camera switch, tab closed): normal
     finally:
-        task.cancel()
+        for t in tasks:
+            t.cancel()
+
+
+def caption_id(n):
+    return f"utterance-{n}"
+
+
+async def stt_loop(seg, finals, decode, send, post, name="stt", every=PARTIAL_S):
+    """STT worker: turns audio into `partial` and `final` caption messages.
+
+    Engine-agnostic: `decode(audio) -> text` is any batch transcriber. A streaming engine can
+    replace this loop as long as it sends the same messages.
+
+    Per utterance n (id "utterance-n"):
+      speaking  -- every `every` s, if the buffer grew: decode it all -> partial(rev+1) when text changed
+      boundary  -- Segmenter queues (n, audio) -> final(n) with the full-utterance decode -> post()
+      dropped   -- Segmenter queues (n, None), or the final decode is empty: an empty final is sent
+                   only if partials were shown, so the client can clear its live line.
+    Finals are always drained before the next partial, so partial(n) never follows final(n).
+    """
+    revision, said, decoded = 0, "", 0  # utterance in progress: last revision, its text, samples decoded
+    shown = -1  # newest utterance that got a partial
+    clock = asyncio.get_running_loop().time
+    tick = clock() + every
+    try:
+        while True:
+            try:
+                # Queued finals first; otherwise wait for the next tick of a fixed clock, so partials
+                # come every max(every, decode time) rather than every + decode time.
+                n, audio = (finals.get_nowait() if not finals.empty()
+                            else await asyncio.wait_for(finals.get(), max(0, tick - clock())))
+            except asyncio.TimeoutError:
+                tick = max(tick + every, clock())  # a decode that overran starts the next one at once, no burst
+                n, audio = seg.count, seg.pending()
+                if audio is None or audio.size < seg.min or audio.size == decoded:
+                    continue  # nothing new to say
+                decoded = audio.size
+                try:
+                    text = (await decode(audio)).strip()
+                except Exception:
+                    continue  # the final decode reports the error
+                if seg.count != n or not text or text == said:
+                    continue  # utterance ended while decoding (its final is queued), or no change
+                revision, said, shown = revision + 1, text, n
+                await send({"type": "partial", "id": caption_id(n), "revision": revision, "text": text})
+                continue
+            revision, said, decoded = 0, "", 0
+            try:
+                text = (await decode(audio)).strip() if audio is not None else ""
+            except Exception as e:
+                await send({"type": "error", "message": f"{name}: {e}"})
+                text = ""
+            if text or shown == n:
+                await send({"type": "final", "id": caption_id(n), "text": text})
+            if text:
+                post(caption_id(n), text)
+    except ConnectionClosed:
+        return  # client went away
 
 
 async def main():

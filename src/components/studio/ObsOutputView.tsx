@@ -2,12 +2,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import {
-  ObsProgramState,
-  ObsSlotMeta,
-  ObsStandbyMode,
-  ObsSubtitleState,
-} from '@/types/cam-studio';
+import { ObsSlotMeta, ObsStandbyMode } from '@/types/cam-studio';
+import { useStudioRelayViewer } from '@/hooks/useStudioRelayViewer';
 import { computeVideoFilterCss } from '@/lib/video-fx';
 import { Tv, VolumeX } from 'lucide-react';
 
@@ -70,29 +66,29 @@ export function ObsOutputView() {
     () => normalizeSourceParam(searchParams.get('slot'), searchParams.get('source')),
     [searchParams]
   );
-  const audioEnabled = searchParams.get('audio') !== '0';
-  const fxEnabled = searchParams.get('fx') !== '0';
-  const ccEnabled = searchParams.get('cc') !== '0';
-  const showLabels = searchParams.get('labels') === '1';
-  const fit: 'contain' | 'cover' = searchParams.get('fit') === 'cover' ? 'cover' : 'contain';
+  const urlLock = searchParams.get('lock') === '1';
+  const urlAudioEnabled = searchParams.get('audio') !== '0';
+  const urlFxEnabled = searchParams.get('fx') !== '0';
+  const urlCcEnabled = searchParams.get('cc') !== '0';
+  const urlShowLabels = searchParams.get('labels') === '1';
+  const urlFit: 'contain' | 'cover' = searchParams.get('fit') === 'cover' ? 'cover' : 'contain';
   const standbyParam = searchParams.get('standby');
-  const standby: ObsStandbyMode =
+  const urlStandby: ObsStandbyMode =
     standbyParam === 'transparent' || standbyParam === 'slate' ? standbyParam : 'black';
 
-  const [directorOnline, setDirectorOnline] = useState(false);
-  const [programState, setProgramState] = useState<ObsProgramState | null>(null);
-  const [subtitles, setSubtitles] = useState<ObsSubtitleState | null>(null);
-  const [videoStreams, setVideoStreams] = useState<(MediaStream | null)[]>([
-    null,
-    null,
-    null,
-    null,
-  ]);
-  const [audioStream, setAudioStream] = useState<MediaStream | null>(null);
+  const { directorOnline, programState, subtitles, videoStreams, audioStream } =
+    useStudioRelayViewer({ source, videoTrackCount: 4 });
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
+  const liveSettings = !urlLock ? programState?.obsSettings : undefined;
+  const audioEnabled = liveSettings ? liveSettings.audio : urlAudioEnabled;
+  const fxEnabled = liveSettings ? liveSettings.fx : urlFxEnabled;
+  const ccEnabled = liveSettings ? liveSettings.cc : urlCcEnabled;
+  const showLabels = liveSettings ? liveSettings.labels : urlShowLabels;
+  const fit: 'contain' | 'cover' = liveSettings ? liveSettings.fit : urlFit;
+  const standby: ObsStandbyMode = liveSettings ? liveSettings.standby : urlStandby;
+
   const audioRef = useRef<HTMLAudioElement>(null);
-  const hostIpsRef = useRef<string[]>([]);
 
   // Apply genuine page transparency for OBS Browser Source when standby=transparent
   useEffect(() => {
@@ -107,229 +103,6 @@ export function ObsOutputView() {
     };
   }, [standby]);
 
-  // Connect to signaling WebSocket and establish WebRTC receive connection from Director
-  useEffect(() => {
-    let isMounted = true;
-    let ws: WebSocket | null = null;
-    let pc: RTCPeerConnection | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let streamRetryTimer: ReturnType<typeof setTimeout> | null = null;
-    let remoteDescSet = false;
-    let pendingCandidates: RTCIceCandidateInit[] = [];
-
-    const resetPeer = () => {
-      if (streamRetryTimer) {
-        clearTimeout(streamRetryTimer);
-        streamRetryTimer = null;
-      }
-      if (pc) {
-        try {
-          pc.close();
-        } catch {}
-        pc = null;
-      }
-      remoteDescSet = false;
-      pendingCandidates = [];
-      setVideoStreams([null, null, null, null]);
-      setAudioStream(null);
-    };
-
-    const getPrimaryIp = () =>
-      hostIpsRef.current[0] ||
-      (window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1'
-        ? window.location.hostname
-        : '');
-
-    const handleOffer = async (sdp: string, sdpType: RTCSdpType) => {
-      resetPeer();
-
-      const nextPc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-        bundlePolicy: 'max-bundle',
-      });
-      pc = nextPc;
-
-      const receivedVideos: (MediaStream | null)[] = [null, null, null, null];
-
-      nextPc.ontrack = event => {
-        if (!isMounted || pc !== nextPc) return;
-        const stream = new MediaStream([event.track]);
-
-        if (event.track.kind === 'video') {
-          const videoTransceivers = nextPc
-            .getTransceivers()
-            .filter(t => t.receiver.track?.kind === 'video');
-          const idx = videoTransceivers.indexOf(event.transceiver);
-          if (idx >= 0 && idx < 4) {
-            receivedVideos[idx] = stream;
-            setVideoStreams([...receivedVideos]);
-          }
-        } else if (event.track.kind === 'audio') {
-          setAudioStream(stream);
-        }
-      };
-
-      nextPc.onicecandidate = event => {
-        if (!event.candidate || !ws || ws.readyState !== WebSocket.OPEN) return;
-        const candStr = event.candidate.candidate;
-        const emit = (candidate: string) => {
-          ws?.send(
-            JSON.stringify({
-              type: 'OBS_ICE_CANDIDATE',
-              payload: {
-                candidate,
-                sdpMid: event.candidate?.sdpMid,
-                sdpMLineIndex: event.candidate?.sdpMLineIndex,
-              },
-            })
-          );
-        };
-        emit(candStr);
-        const primaryIp = getPrimaryIp();
-        if (primaryIp && candStr.includes('.local')) {
-          emit(candStr.replace(/[\w-]+\.local/g, primaryIp));
-        }
-      };
-
-      nextPc.onconnectionstatechange = () => {
-        if (!isMounted || pc !== nextPc) return;
-        if (nextPc.connectionState === 'failed' || nextPc.connectionState === 'disconnected') {
-          if (!streamRetryTimer) {
-            streamRetryTimer = setTimeout(() => {
-              streamRetryTimer = null;
-              if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: 'OBS_REQUEST_STREAM', payload: {} }));
-              }
-            }, 2000);
-          }
-        }
-      };
-
-      try {
-        await nextPc.setRemoteDescription(new RTCSessionDescription({ type: sdpType, sdp }));
-        remoteDescSet = true;
-        for (const cand of pendingCandidates) {
-          try {
-            await nextPc.addIceCandidate(new RTCIceCandidate(cand));
-          } catch {}
-        }
-        pendingCandidates = [];
-
-        const answer = await nextPc.createAnswer();
-        await nextPc.setLocalDescription(answer);
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(
-            JSON.stringify({
-              type: 'OBS_WEBRTC_ANSWER',
-              payload: {
-                sdp: answer.sdp,
-                sdpType: answer.type,
-              },
-            })
-          );
-        }
-      } catch (err) {
-        console.error('[OBS Viewer] WebRTC handshake error:', err);
-      }
-    };
-
-    const connect = () => {
-      if (!isMounted) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws?role=obs&source=${encodeURIComponent(source)}`;
-      ws = new WebSocket(wsUrl);
-
-      ws.onmessage = event => {
-        if (!isMounted) return;
-        try {
-          const msg = JSON.parse(event.data);
-          switch (msg.type) {
-            case 'OBS_INIT': {
-              const { hostIps, directorOnline: dirOnline, programState: initState, subtitles: initSubs } =
-                msg.payload || {};
-              if (Array.isArray(hostIps)) hostIpsRef.current = hostIps;
-              setDirectorOnline(!!dirOnline);
-              if (initState) setProgramState(initState);
-              if (initSubs) setSubtitles(initSubs);
-              break;
-            }
-
-            case 'OBS_DIRECTOR_STATUS': {
-              const online = !!msg.payload?.directorOnline;
-              setDirectorOnline(online);
-              if (!online) resetPeer();
-              break;
-            }
-
-            case 'OBS_PROGRAM_STATE': {
-              setProgramState(msg.payload?.state || null);
-              break;
-            }
-
-            case 'OBS_SUBTITLE_STATE': {
-              setSubtitles(msg.payload || null);
-              break;
-            }
-
-            case 'OBS_WEBRTC_OFFER': {
-              const { sdp, sdpType } = msg.payload || {};
-              if (sdp && sdpType) {
-                setDirectorOnline(true);
-                void handleOffer(sdp, sdpType);
-              }
-              break;
-            }
-
-            case 'OBS_ICE_CANDIDATE': {
-              const { candidate, sdpMid, sdpMLineIndex } = msg.payload || {};
-              if (!candidate) break;
-              const init: RTCIceCandidateInit = { candidate, sdpMid, sdpMLineIndex };
-              if (pc && remoteDescSet) {
-                pc.addIceCandidate(new RTCIceCandidate(init)).catch(() => {});
-              } else {
-                pendingCandidates.push(init);
-              }
-              break;
-            }
-
-            default:
-              break;
-          }
-        } catch (err) {
-          console.error('[OBS Viewer] Error handling WS message:', err);
-        }
-      };
-
-      ws.onclose = () => {
-        if (!isMounted) return;
-        setDirectorOnline(false);
-        resetPeer();
-        if (!retryTimer) {
-          retryTimer = setTimeout(() => {
-            retryTimer = null;
-            connect();
-          }, 2000);
-        }
-      };
-
-      ws.onerror = () => {
-        if (ws?.readyState === WebSocket.OPEN) ws.close();
-      };
-    };
-
-    connect();
-
-    return () => {
-      isMounted = false;
-      if (retryTimer) clearTimeout(retryTimer);
-      resetPeer();
-      if (ws) {
-        if (ws.readyState === WebSocket.OPEN) ws.close();
-        else if (ws.readyState === WebSocket.CONNECTING) ws.onopen = () => ws?.close();
-      }
-    };
-  }, [source]);
-
   // Derived active state
   const isProgramMode = source === 'program';
   const slotNum = isProgramMode ? null : parseInt(source.replace('slot-', ''), 10);
@@ -341,8 +114,7 @@ export function ObsOutputView() {
     slots.find(s => s.id && s.id === programState?.previewCameraId) || null;
   const secondarySlot: ObsSlotMeta | null =
     previewSlot ||
-    slots.find(s => s.isConnected && s.id !== liveSlot?.id) ||
-    slots[1] ||
+    slots.find(s => s.isConnected && s.id && s.id !== liveSlot?.id) ||
     null;
 
   const quadSlots = useMemo(() => {
@@ -557,7 +329,7 @@ export function ObsOutputView() {
             >
               {subtitles.lines.map((line, i) => (
                 <p
-                  key={i}
+                  key={line.id ?? i}
                   className="max-w-[85%] text-center leading-snug bg-black/80 px-4 py-1.5 rounded-md shadow-lg"
                 >
                   {line.tr !== undefined && (

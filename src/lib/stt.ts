@@ -185,17 +185,30 @@ export const useSttSettings = () => useSyncExternalStore(subscribe, readSettings
 /** True when the original audio should be ducked under the dub. */
 export const isDubbing = (s: SttSettings) => s.enabled && !!s.target && !!s.dub;
 
+export type SttCacheStatus = {
+  loaded: boolean;
+  cached: boolean;
+  stages: Array<{ kind: string; name: string; loaded: boolean; cached: boolean }>;
+};
+
 export type SttEvent =
   | { type: 'status' | 'error'; message: string }
+  | { type: 'status_info'; loaded: boolean; cached: boolean; stages: SttCacheStatus['stages'] }
   | { type: 'progress'; message: string; done: number; total: number } // model download, in bytes
   | { type: 'ready' | 'saved' }
-  | { type: 'final' | 'translation'; text: string };
+  // Engine-agnostic caption protocol. `id` names one utterance (unique per connection).
+  // partial: the line still being spoken; a newer revision replaces it and may correct earlier words.
+  | { type: 'partial'; id: string; revision: number; text: string }
+  // final: that utterance is done and replaces its partials. text '' = drop the live line.
+  // translation: of a final (never a partial), matched by id. id is optional for older sidecars.
+  | { type: 'final' | 'translation'; id?: string; text: string };
 
 const socketUrl = (params: Record<string, string>) =>
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/stt?${new URLSearchParams(params)}`;
 
-export function sttSocketUrl(s: SttSettings, rate = 16000) {
+export function sttSocketUrl(s: SttSettings, rate = 16000, mode?: 'status' | 'voice') {
   return socketUrl({
+    ...(mode ? { mode } : {}),
     engine: s.engine,
     model: s.model,
     language: s.language,
@@ -204,6 +217,38 @@ export function sttSocketUrl(s: SttSettings, rate = 16000) {
     target: s.target,
     translator: s.translator,
     dub: s.target ? s.dub : '',
+  });
+}
+
+/** Checks whether the selected STT / translation / dub models are already cached on disk or loaded in RAM. */
+export function checkSttStatus(s: SttSettings): Promise<SttCacheStatus> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(sttSocketUrl(s, 16000, 'status'));
+    let settled = false;
+    ws.onmessage = e => {
+      const msg = JSON.parse(e.data) as SttEvent;
+      if (msg.type === 'status_info') {
+        settled = true;
+        ws.close();
+        resolve({ loaded: msg.loaded, cached: msg.cached, stages: msg.stages });
+      } else if (msg.type === 'error') {
+        settled = true;
+        ws.close();
+        reject(new Error(msg.message));
+      }
+    };
+    ws.onerror = () => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('STT service unreachable'));
+      }
+    };
+    ws.onclose = () => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('STT service disconnected'));
+      }
+    };
   });
 }
 
@@ -242,6 +287,10 @@ async function tapAudio(ctx: AudioContext, stream: MediaStream, onChunk: (pcm: F
 export function startStt(stream: MediaStream, s: SttSettings, onEvent: (e: SttEvent) => void): () => void {
   if (!stream.getAudioTracks().length) {
     onEvent({ type: 'error', message: 'Live camera has no audio' });
+    return () => {};
+  }
+  if (typeof window === 'undefined' || !window.isSecureContext || typeof AudioWorkletNode === 'undefined') {
+    onEvent({ type: 'error', message: 'Audio capture requires localhost or HTTPS' });
     return () => {};
   }
   let stopped = false;

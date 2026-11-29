@@ -3,20 +3,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CameraSlotData } from '@/types/cam-studio';
 import { listWebcams, webcamErrorMessage, WebcamDevice } from '@/lib/webcam';
+import { screenShareErrorMessage } from '@/lib/screenshare';
 import {
   Webcam,
-  Radio,
+  MonitorUp,
   Pencil,
   Trash2,
-  Tv,
-  Tv2,
   Volume2,
   Check,
   X,
-  Wifi,
   VideoOff,
   QrCode,
   Activity,
+  Tv2,
 } from 'lucide-react';
 
 interface CameraSlotCardProps {
@@ -29,6 +28,7 @@ interface CameraSlotCardProps {
   onRemoveVirtual: () => void;
   onOpenQrModal?: () => void;
   onAddWebcam?: (device: WebcamDevice) => Promise<void>;
+  onAddScreen?: () => Promise<void>;
   usedWebcamIds?: string[]; // webcams already feeding another slot
 }
 
@@ -44,6 +44,7 @@ export function CameraSlotCard({
   onRemoveVirtual,
   onOpenQrModal,
   onAddWebcam,
+  onAddScreen,
   usedWebcamIds = [],
 }: CameraSlotCardProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -51,6 +52,21 @@ export function CameraSlotCard({
   const [editNameValue, setEditNameValue] = useState(slot.name);
   const [isVideoActive, setIsVideoActive] = useState(false);
   const [webcamPicker, setWebcamPicker] = useState<WebcamPickerState | null>(null);
+  const [screenError, setScreenError] = useState<string | null>(null);
+
+  const pickScreen = async () => {
+    if (!onAddScreen) return;
+    setScreenError(null);
+    try {
+      await onAddScreen();
+    } catch (err) {
+      // Ignore silent picker cancellation on secure contexts; surface actionable errors (e.g. insecure HTTP or blocked).
+      const isCancel = err instanceof DOMException && err.name === 'NotAllowedError';
+      if (!isCancel || !window.isSecureContext) {
+        setScreenError(screenShareErrorMessage(err));
+      }
+    }
+  };
 
   const openWebcamPicker = async () => {
     setWebcamPicker({ devices: null });
@@ -103,6 +119,8 @@ export function CameraSlotCard({
       };
 
       video.addEventListener('loadedmetadata', onLoaded);
+      video.addEventListener('loadeddata', onPlaying);
+      video.addEventListener('canplay', onPlaying);
       video.addEventListener('playing', onPlaying);
       video.addEventListener('timeupdate', checkActive);
       video.addEventListener('resize', checkActive);
@@ -112,6 +130,8 @@ export function CameraSlotCard({
 
       return () => {
         video.removeEventListener('loadedmetadata', onLoaded);
+        video.removeEventListener('loadeddata', onPlaying);
+        video.removeEventListener('canplay', onPlaying);
         video.removeEventListener('playing', onPlaying);
         video.removeEventListener('timeupdate', checkActive);
         video.removeEventListener('resize', checkActive);
@@ -142,6 +162,7 @@ export function CameraSlotCard({
   const isLive = slot.isLive;
   const isPreview = slot.isPreview;
   const isVirtual = slot.isVirtual;
+  const isScreenShare = slot.localSource === 'screen' || slot.sourceType === 'screen';
   const audioLevel = slot.audioLevel || 0;
 
   return (
@@ -164,7 +185,9 @@ export function CameraSlotCard({
           autoPlay
           playsInline
           muted
-          className={`absolute inset-0 w-full h-full object-cover bg-black transition-opacity duration-300 ${
+          className={`absolute inset-0 w-full h-full ${
+            isScreenShare ? 'object-contain' : 'object-cover'
+          } bg-black transition-opacity duration-300 ${
             isVideoActive ? 'opacity-100' : 'opacity-0'
           }`}
         />
@@ -183,17 +206,17 @@ export function CameraSlotCard({
       )}
 
       {!isConnected && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-3 text-center">
-          <div className="w-8 h-8 rounded-full bg-[#1d212d] border border-[#262b3a] flex items-center justify-center text-[#8a90a2] mb-1.5">
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-2.5 text-center">
+          <div className="hidden xl:flex w-8 h-8 rounded-full bg-[#1d212d] border border-[#262b3a] items-center justify-center text-[#8a90a2] mb-1.5">
             <VideoOff className="w-4 h-4" />
           </div>
           <span className="text-xs font-mono font-bold text-white uppercase">
             CAM {slot.slot} : OFFLINE
           </span>
-          <span className="text-[10px] font-mono text-[#8a90a2] mt-0.5 leading-tight">
+          <span className="hidden xl:inline text-[10px] font-mono text-[#8a90a2] mt-0.5 leading-tight">
             Waiting for camera signal
           </span>
-          <div className="flex items-center gap-1.5 mt-2">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 mt-1.5 xl:mt-2">
             <button
               onClick={e => {
                 e.stopPropagation();
@@ -216,6 +239,19 @@ export function CameraSlotCard({
                 Webcam
               </button>
             )}
+            {onAddScreen && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  void pickScreen();
+                }}
+                title="Share a screen, application window, or browser tab to this slot"
+                className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#1d212d] hover:bg-[#262b3a] text-violet-300 border border-violet-500/35 flex items-center gap-1 transition-all"
+              >
+                <MonitorUp className="w-2.5 h-2.5" />
+                Screen
+              </button>
+            )}
             {onOpenQrModal && (
               <button
                 onClick={e => {
@@ -229,6 +265,21 @@ export function CameraSlotCard({
               </button>
             )}
           </div>
+          {screenError && (
+            <div
+              onClick={e => e.stopPropagation()}
+              className="mt-1.5 flex items-center gap-1 text-[9px] leading-tight text-red-300 bg-red-950/70 border border-red-800/60 rounded px-1.5 py-0.5 max-w-full"
+            >
+              <span className="truncate">{screenError}</span>
+              <button
+                onClick={() => setScreenError(null)}
+                aria-label="Dismiss screen share error"
+                className="shrink-0 text-red-200 hover:text-white"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -372,6 +423,8 @@ export function CameraSlotCard({
                   ? 'bg-red-600 text-white shadow-sm shadow-red-500/50 animate-pulse'
                   : isPreview
                   ? 'bg-emerald-500 text-black font-extrabold'
+                  : isScreenShare
+                  ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40'
                   : slot.localSource === 'webcam'
                   ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                   : isVirtual
@@ -383,6 +436,8 @@ export function CameraSlotCard({
                 ? '● LIVE'
                 : isPreview
                 ? 'PVW READY'
+                : isScreenShare
+                ? 'SCREEN'
                 : slot.localSource === 'webcam'
                 ? 'WEBCAM'
                 : isVirtual
@@ -403,7 +458,9 @@ export function CameraSlotCard({
                 }
               }}
               title={
-                slot.localSource === 'webcam'
+                slot.localSource === 'screen'
+                  ? 'Stop screen share'
+                  : slot.localSource === 'webcam'
                   ? 'Remove webcam'
                   : slot.isVirtual
                   ? 'Remove virtual camera'
@@ -479,7 +536,7 @@ export function CameraSlotCard({
             </div>
           </>
         ) : (
-          <div className="w-full text-center">
+          <div className="hidden xl:block w-full text-center">
             <span className="text-[10px] font-mono text-[#8a90a2]">
               SLOT {slot.slot} READY
             </span>

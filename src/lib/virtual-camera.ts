@@ -5,14 +5,18 @@ export function createVirtualCameraStream(slot: number, name: string): { stream:
   canvas.height = 360;
   const ctx = canvas.getContext('2d')!;
 
-  let animationId: number;
+  let animationId = 0;
+  let bgWorker: Worker | null = null;
+  let bgWorkerUrl: string | null = null;
+  let bgInterval: ReturnType<typeof setInterval> | null = null;
+  let isStopped = false;
   let ballX = 50;
   let ballSpeed = 3;
 
   // SMPTE-like test colors
   const colors = ['#E5E5E5', '#D8D800', '#00D8D8', '#00D800', '#D800D8', '#D80000', '#0000D8', '#111111'];
 
-  const render = () => {
+  const drawFrame = () => {
     // Draw background color bars
     const barWidth = canvas.width / colors.length;
     for (let i = 0; i < colors.length; i++) {
@@ -48,11 +52,64 @@ export function createVirtualCameraStream(slot: number, name: string): { stream:
     const now = new Date();
     const timecode = `${now.toTimeString().split(' ')[0]}.${Math.floor(now.getMilliseconds() / 100)}`;
     ctx.fillText(`TIMECODE: ${timecode}  •  VIRTUAL TEST FEED`, 24, canvas.height * 0.86);
-
-    animationId = requestAnimationFrame(render);
   };
 
-  render();
+  const stopBackgroundTicker = () => {
+    if (bgWorker) {
+      bgWorker.terminate();
+      bgWorker = null;
+    }
+    if (bgWorkerUrl) {
+      URL.revokeObjectURL(bgWorkerUrl);
+      bgWorkerUrl = null;
+    }
+    if (bgInterval !== null) {
+      clearInterval(bgInterval);
+      bgInterval = null;
+    }
+  };
+
+  const startBackgroundTicker = () => {
+    if (isStopped || bgWorker || bgInterval !== null) return;
+    // Web Workers stay unthrottled when the studio tab is in the background (e.g. viewing /multiview or OBS).
+    try {
+      const blob = new Blob(['setInterval(() => postMessage(0), 33);'], { type: 'application/javascript' });
+      bgWorkerUrl = URL.createObjectURL(blob);
+      bgWorker = new Worker(bgWorkerUrl);
+      bgWorker.onmessage = () => {
+        if (!isStopped) drawFrame();
+      };
+    } catch {
+      bgInterval = setInterval(() => {
+        if (!isStopped) drawFrame();
+      }, 33);
+    }
+  };
+
+  const renderRaf = () => {
+    if (isStopped || document.hidden) return;
+    drawFrame();
+    animationId = requestAnimationFrame(renderRaf);
+  };
+
+  const handleVisibilityChange = () => {
+    if (isStopped) return;
+    if (document.hidden) {
+      cancelAnimationFrame(animationId);
+      startBackgroundTicker();
+    } else {
+      stopBackgroundTicker();
+      animationId = requestAnimationFrame(renderRaf);
+    }
+  };
+
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  drawFrame();
+  if (document.hidden) {
+    startBackgroundTicker();
+  } else {
+    animationId = requestAnimationFrame(renderRaf);
+  }
 
   const videoStream = canvas.captureStream(30);
 
@@ -85,7 +142,10 @@ export function createVirtualCameraStream(slot: number, name: string): { stream:
   } catch (_) {}
 
   const stop = () => {
+    isStopped = true;
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
     cancelAnimationFrame(animationId);
+    stopBackgroundTicker();
     if (osc) {
       try {
         osc.stop();
