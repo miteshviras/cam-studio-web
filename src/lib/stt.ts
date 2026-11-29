@@ -16,7 +16,7 @@ export interface SttSettings {
   target: string; // translate subtitles into this language; '' = off
   translator: Translator;
   dub: DubEngine | ''; // speak the translation in the cloned voice; '' = off
-  duck: number; // original audio volume (0-1) on the Program monitor while dubbing
+  dubLive: boolean; // live on/off for the dub (studio header); off = original audio, no TTS
 }
 
 type Option = { value: string; label: string };
@@ -140,7 +140,7 @@ export const DEFAULT_STT: SttSettings = {
   target: '',
   translator: 'argos',
   dub: '',
-  duck: 0.15,
+  dubLive: true,
 };
 
 // Settings live in this browser's localStorage and sync across tabs (settings page <-> studio).
@@ -182,8 +182,8 @@ export function saveSttSettings(patch: Partial<SttSettings>) {
 
 export const useSttSettings = () => useSyncExternalStore(subscribe, readSettings, () => DEFAULT_STT);
 
-/** True when the original audio should be ducked under the dub. */
-export const isDubbing = (s: SttSettings) => s.enabled && !!s.target && !!s.dub;
+/** True when the dub is playing, so the original audio must be muted. */
+export const isDubbing = (s: SttSettings) => s.enabled && !!s.target && !!s.dub && s.dubLive;
 
 export type SttCacheStatus = {
   loaded: boolean;
@@ -216,7 +216,7 @@ export function sttSocketUrl(s: SttSettings, rate = 16000, mode?: 'status' | 'vo
     rate: String(rate),
     target: s.target,
     translator: s.translator,
-    dub: s.target ? s.dub : '',
+    dub: s.target && s.dubLive ? s.dub : '', // dub switched off live: the sidecar skips TTS
   });
 }
 
@@ -257,11 +257,23 @@ const TAP = `registerProcessor('pcm-tap', class extends AudioWorkletProcessor {
   process(inputs) { const ch = inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; }
 });`;
 
+/** Chrome keeps an AudioContext made before any click suspended (autoplay policy): start it on the next click or key. */
+function resumeOnGesture(ctx: AudioContext) {
+  const go = () => {
+    ctx.resume().catch(() => {});
+  };
+  go();
+  if (ctx.state === 'running') return;
+  for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, go, { once: true, capture: true });
+}
+
+const CLICK_TO_START = 'Click anywhere in the studio to start subtitle audio';
+
 /** Feeds the stream's audio to `onChunk` in ~256 ms float32 batches at ctx.sampleRate. */
 async function tapAudio(ctx: AudioContext, stream: MediaStream, onChunk: (pcm: Float32Array<ArrayBuffer>) => void) {
   if (!ctx.audioWorklet) throw new Error('needs localhost or HTTPS');
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })));
-  await ctx.resume();
+  resumeOnGesture(ctx); // not awaited: resume() stays pending until the user clicks
   const tap = new AudioWorkletNode(ctx, 'pcm-tap');
   let pending: Float32Array[] = [];
   let n = 0;
@@ -311,8 +323,7 @@ export function startStt(stream: MediaStream, s: SttSettings, onEvent: (e: SttEv
   let playAt = 0;
   const play = (pcm: Float32Array<ArrayBuffer>) => {
     if (!pcm.length) return;
-    out ??= new AudioContext();
-    out.resume().catch(() => {});
+    if (!out) resumeOnGesture((out = new AudioContext()));
     const buf = out.createBuffer(1, pcm.length, dubRate);
     buf.copyToChannel(pcm, 0);
     const src = out.createBufferSource();
@@ -333,6 +344,10 @@ export function startStt(stream: MediaStream, s: SttSettings, onEvent: (e: SttEv
     if (msg.type === 'ready') ready = true;
     if (msg.type === 'error') failed = true;
     onEvent(msg);
+    if (msg.type === 'ready' && ctx.state === 'suspended') onEvent({ type: 'status', message: CLICK_TO_START });
+  };
+  ctx.onstatechange = () => {
+    if (ready && ctx.state === 'running') onEvent({ type: 'ready' }); // clears the click hint
   };
   ws.onclose = () => {
     if (!stopped && !failed) fail('STT service disconnected');
@@ -350,6 +365,20 @@ export function startStt(stream: MediaStream, s: SttSettings, onEvent: (e: SttEv
     ctx.close().catch(() => {});
     out?.close().catch(() => {});
   };
+}
+
+/** Fetches the recorded dub voice sample from the sidecar as a WAV blob. */
+export function fetchVoiceSample(): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(socketUrl({ mode: 'sample' }));
+    ws.binaryType = 'arraybuffer';
+    ws.onmessage = e => {
+      ws.close();
+      if (e.data instanceof ArrayBuffer) resolve(new Blob([e.data], { type: 'audio/wav' }));
+      else reject(new Error((JSON.parse(e.data) as { message?: string }).message || 'No voice sample'));
+    };
+    ws.onerror = () => reject(new Error('STT service unreachable'));
+  });
 }
 
 /** Records `seconds` of mic audio and saves it on the sidecar as the dub voice. Returns a cancel function. */

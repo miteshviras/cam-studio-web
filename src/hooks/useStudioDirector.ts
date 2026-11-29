@@ -351,8 +351,9 @@ export function useStudioDirector(options: UseStudioDirectorOptions = {}) {
       pc.ontrack = event => {
         console.log(`[WebRTC CAM ${fromId}] Track received:`, event.track.kind, event.track.id);
 
-        // Native WebRTC stream from event.streams[0] contains live synchronized audio & video
-        let stream = (event.streams && event.streams[0]) ? event.streams[0] : streamsRef.current.get(fromId);
+        // One stream per camera: senders that put audio and video in separate streams (Flutter APK
+        // <= 1.1.0) would otherwise leave the slot with whichever track unmuted last.
+        let stream = streamsRef.current.get(fromId) ?? event.streams?.[0];
         if (!stream) {
           stream = new MediaStream([event.track]);
         } else if (!stream.getTracks().some(t => t.id === event.track.id)) {

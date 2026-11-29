@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Captions, Check, Loader2, Mic, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Captions, Check, Loader2, Mic, Play, RotateCcw } from 'lucide-react';
 import {
   DUB_ENGINES,
   DubEngine,
@@ -16,6 +16,7 @@ import {
   Translator,
   checkSttStatus,
   recordVoice,
+  fetchVoiceSample,
   saveSttSettings,
   sttSocketUrl,
   useSttSettings,
@@ -44,7 +45,6 @@ const STT_FIELDS: (keyof SttSettings)[] = [
   'target',
   'translator',
   'dub',
-  'duck',
 ];
 
 function settingsEqual(a: SttSettings, b: SttSettings): boolean {
@@ -197,6 +197,18 @@ export default function SttSettingsPage() {
       if (e.type === 'saved') setVoice({ kind: 'ok', text: 'Voice sample saved. Load & test to clone it.' });
       else if ('message' in e) setVoice({ kind: e.type === 'error' ? 'error' : 'busy', text: e.message });
     });
+  };
+
+  const playSample = () => {
+    setVoice({ kind: 'busy', text: 'Loading voice sample…' });
+    fetchVoiceSample()
+      .then(blob => {
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.onended = () => URL.revokeObjectURL(url);
+        return audio.play().then(() => setVoice({ kind: 'ok', text: 'Playing your voice sample.' }));
+      })
+      .catch(e => setVoice({ kind: 'error', text: (e as Error).message }));
   };
 
   const loadModel = () => {
@@ -397,23 +409,6 @@ export default function SttSettingsPage() {
                       })}
                     </select>
                   </div>
-                  {s.dub && (
-                    <div>
-                      <label htmlFor="stt-duck" className={label}>
-                        Original audio while dubbing · {Math.round(s.duck * 100)}%
-                      </label>
-                      <input
-                        id="stt-duck"
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={s.duck}
-                        onChange={e => updateDraft({ duck: Number(e.target.value) })}
-                        className="w-full accent-blue-500"
-                      />
-                    </div>
-                  )}
                 </>
               )}
               {s.dub && (
@@ -423,6 +418,10 @@ export default function SttSettingsPage() {
                     <button onClick={record} disabled={voice?.kind === 'busy'} className={button}>
                       {voice?.kind === 'busy' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mic className="w-3.5 h-3.5" />}
                       Record {VOICE_SECONDS} s voice sample
+                    </button>
+                    <button onClick={playSample} disabled={voice?.kind === 'busy'} className={button}>
+                      <Play className="w-3.5 h-3.5" />
+                      Play voice sample
                     </button>
                     <StatusText status={voice} />
                   </div>

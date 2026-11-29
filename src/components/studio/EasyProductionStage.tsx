@@ -105,7 +105,7 @@ export function EasyProductionStage({
 
   // Master volume (ducked under the translated dub)
   const stt = useSttSettings();
-  const duck = isDubbing(stt) ? stt.duck : 1;
+  const duck = isDubbing(stt) ? 0 : 1; // only the translated dub is heard
   useEffect(() => {
     if (pgmVideoRef.current) {
       pgmVideoRef.current.volume = isMuted ? 0 : (masterVolume / 100) * duck;

@@ -202,7 +202,7 @@ export function ProgramMonitor({
   }, [quadSlots]);
 
   const stt = useSttSettings();
-  const duck = isDubbing(stt) ? stt.duck : 1; // quiet the original under the translated dub
+  const duck = isDubbing(stt) ? 0 : 1; // only the translated dub is heard
 
   useEffect(() => {
     if (videoRef.current) {

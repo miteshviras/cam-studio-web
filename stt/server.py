@@ -14,6 +14,7 @@ Client sends binary mono float32 PCM; server replies with JSON:
   | {"type": "audio", "rate": 24000} followed by one binary float32 PCM frame of dubbed speech (finals only).
 Caption ids are unique per connection only.
 Voice sample upload: ?mode=voice&rate=16000, binary PCM, then the text message "save" -> {"type": "saved"}.
+Voice sample playback: ?mode=sample -> one binary frame (the WAV file), or {"type": "error", ...} if none.
 """
 import asyncio
 import json
@@ -449,6 +450,13 @@ async def handle(ws):
         mode = arg("mode")
         if mode == "voice":
             await record_voice(ws, rate, send)
+            return
+        if mode == "sample":  # play back the recorded voice: one binary frame of WAV bytes
+            if not os.path.exists(VOICE):
+                await send({"type": "error", "message": "No voice sample recorded yet"})
+            else:
+                with open(VOICE, "rb") as f:
+                    await ws.send(f.read())
             return
         if mode == "status":
             stage_info = []

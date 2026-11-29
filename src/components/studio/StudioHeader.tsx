@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { copyToClipboard } from '@/lib/clipboard';
-import { useSttSettings } from '@/lib/stt';
+import { saveSttSettings, useSttSettings } from '@/lib/stt';
 import {
   Radio,
   Wifi,
@@ -22,6 +22,7 @@ import {
   Sliders,
   Captions,
   MonitorPlay,
+  Languages,
 } from 'lucide-react';
 
 interface StudioHeaderProps {
@@ -347,6 +348,27 @@ export function StudioHeader({
           <Captions className="w-3.5 h-3.5 text-blue-400" />
           <span className="hidden md:inline">CC</span>
         </Link>
+
+        {/* Live audio translation: on = only the dub is heard, off = original audio */}
+        {stt.enabled && stt.target && stt.dub && (
+          <button
+            onClick={() => saveSttSettings({ dubLive: !stt.dubLive })}
+            aria-pressed={stt.dubLive}
+            title={
+              stt.dubLive
+                ? `Translated audio on (${stt.target.toUpperCase()}), original muted. Click for original audio.`
+                : 'Original audio. Click to play the translated audio instead.'
+            }
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded border transition-all font-mono ${
+              stt.dubLive
+                ? 'bg-violet-500/20 text-violet-300 border-violet-500/50'
+                : 'bg-[#161922] hover:bg-[#1d212d] text-[#8a90a2] hover:text-white border-[#262b3a]'
+            }`}
+          >
+            <Languages className="w-3.5 h-3.5 text-violet-400" />
+            <span className="hidden md:inline">Dub {stt.dubLive ? stt.target.toUpperCase() : 'off'}</span>
+          </button>
+        )}
 
         {/* Fullscreen Toggle */}
         <button
