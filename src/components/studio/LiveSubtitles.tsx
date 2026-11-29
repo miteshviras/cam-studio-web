@@ -86,8 +86,8 @@ export function LiveSubtitles({
         setStatus(null);
       } else if ('message' in e) {
         setStatus(e.message);
-        const permanent =
-          e.message.includes('localhost or HTTPS') || e.message.includes('has no audio');
+        // Not "has no audio": WebRTC adds the audio track to the same stream after the video track.
+        const permanent = e.message.includes('localhost or HTTPS');
         if (e.type === 'error' && !permanent) retry = setTimeout(() => setAttempt(a => a + 1), RETRY_MS);
       }
     });
